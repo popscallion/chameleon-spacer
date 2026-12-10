@@ -14,6 +14,8 @@ echoes:
                in the post
   roof         every relief leaves 0.8 mm or more of material above it
   outline      the part stays within the board's outline (grown 0.05 mm) but for the lanyard tab
+  lip          where the end is thickened, its faces sit flush with both boards' outer faces, it stays 0.15 mm or
+               more off the boards' edges at both levels, and nothing of it is thinner than 0.8 mm
 
 Run:   uv run --python 3.12 --with shapely==2.1.2 python tools/check.py [-D NAME=VALUE ...]
 Self-test (plants faults and expects each to fail):  ... python tools/check.py --selftest
@@ -44,6 +46,8 @@ SCREW_MIN_THREAD = 2.5
 MIN_ROOF = 0.8
 OUTLINE_GROW = 0.05
 SCREW_D = 1.4
+LIP_EDGE_CLEAR = 0.15  # mm: the raised end must not touch a board's edge (its design value is LIP_CLEAR, 0.2)
+MIN_PRINT_WALL = 0.8   # mm: two 0.4 mm lines; judged here, not taken from the part's own LIP_MIN
 
 
 def openscad(defines, out, slice_):
@@ -52,7 +56,7 @@ def openscad(defines, out, slice_):
         args += ["-D", d]
     r = subprocess.run(args + [str(SCAD)], capture_output=True, text=True)
     if r.returncode != 0:
-        raise SystemExit(f"openscad failed:\n{r.stderr}")
+        raise SystemExit(f"openscad failed ({r.returncode}): {' '.join(args[1:])}\n{r.stderr}{r.stdout}")
     return r.stderr
 
 
@@ -77,7 +81,7 @@ def build(defines):
         td = pathlib.Path(td)
         log = openscad(defines, td / "solid.stl", 0)
         slices = {}
-        for n, name in [(1, "bottom"), (2, "mid"), (3, "top")]:
+        for n, name in [(1, "bottom"), (2, "mid"), (3, "top"), (4, "lip_above"), (5, "lip_below")]:
             openscad(defines, td / f"{name}.svg", n)
             slices[name] = svg_polygons(td / f"{name}.svg")
     m = re.search(r'ECHO: "CHECK ([^"]+)"', log)
@@ -146,6 +150,18 @@ def rows(defines):
     allowed = unary_union([allowed, box(o["x0"] - 1, o["y0"] - p["TAB_LEN"] - 1, o["x1"] + 1, o["y0"] + 5.8)])
     out_area = s["top"].difference(allowed).area
     row("outline", out_area < 1e-4, f"{out_area:.3f} mm2 outside the board outline and the tab's band")
+    if p.get("LIP", 0):
+        board = box(-p["BOARD_W"] / 2 + p["BOARD_R"], -p["BOARD_L"] + p["BOARD_R"],
+                    p["BOARD_W"] / 2 - p["BOARD_R"], -p["BOARD_R"]).buffer(p["BOARD_R"], resolution=64)
+        flush = abs(p["LIP_ABOVE"] - p["BOARD_T"]) < 1e-6 and abs(p["LIP_BELOW"] - p["BOARD_T"]) < 1e-6
+        edge = min(s[k].distance(board) if not s[k].intersects(board) else 0.0 for k in ("lip_above", "lip_below"))
+        w = MIN_PRINT_WALL - 0.02
+        sliver = max(s[k].difference(s[k].buffer(-w / 2).buffer(w / 2)).area for k in ("lip_above", "lip_below"))
+        area = min(s[k].area for k in ("lip_above", "lip_below"))
+        row("lip", flush and edge >= LIP_EDGE_CLEAR - 1e-6 and sliver < 0.01 and area > 1.0,
+            f"raised {p['LIP_ABOVE']} above and {p['LIP_BELOW']} below for {p['BOARD_T']} mm boards"
+            f" ({'flush' if flush else 'NOT flush'}); {edge:.2f} mm off the boards' edges (need {LIP_EDGE_CLEAR});"
+            f" slivers {sliver:.3f} mm2; {area:.1f} mm2 in section")
     return out
 
 
@@ -165,6 +181,9 @@ PLANTED = [
     ("WINDOW_X=9.8", "battery"),            # the cell no longer fits
     ("FAR_RELIEF_DEPTH=2.5", "roof"),       # a relief nearly through the part
     ("BOARD_W=25.5", "outline"),            # a wall outside the board's edge
+    ("LIP_CLEAR=0", "lip"),                 # the raised end touches the boards' edges
+    ("LIP_ABOVE=0.6", "lip"),               # the raised end stops short of the antenna board's face
+    ("LIP_MIN=0.01", "lip"),                # slivers left where the round end meets the board's sides
 ]
 
 

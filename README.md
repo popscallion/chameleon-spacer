@@ -40,24 +40,35 @@ that gap is the USB-C socket, 3.0 mm (measured). This spacer is **3.1 mm**: 0.1 
 - **Buttons.** The switches' stems pass through the antenna board; with a gap 0.5 mm smaller they stand 0.5 mm further
   proud of it.
 
+## The far end
+
+Past the boards' far edge the spacer ends in a full-width round end with a 2.5 mm hole on the centre line, 1.2 mm
+clear of the boards. Its outline runs on from the boards' own corner arcs with no step: the two corner arcs and the
+end arc are joined by their common tangents. Beyond the boards' outline the end is as thick as the whole stack,
+5.1 mm, so its faces sit flush with the outer faces of both boards (the main board's domed front overlay stands proud
+of it). It stays 0.2 mm off the boards' edges, so they drop into it, and where the round end meets the boards' sides,
+the raised part stops where it would be thinner than 0.8 mm. The hole's ligament (from the hole to the end) is 3.3 mm,
+through the full 5.1 mm.
+
+`docs/lanyard/` keeps the sketches the end was chosen from.
+
+![The chosen end, assembled and alone](docs/lanyard/chosen-end.png)
+
 ## Printing it
 
-`out/spacer-print.stl` is laid with the flat face (the one under the antenna board) on the bed, so every relief faces
-up and nothing needs supports. PETG or stiffer; fine layers (0.12 mm) suit the 1.1 mm roofs over the switches. Sand
-both faces flat if the bed leaves them uneven. Every relief is cut from one face and every corner inside is 0.6 mm
-round or more, so the same part can be milled in one setup from a plastic sheet. Keep it non-metallic: a metal frame
-sits between the two coils and needs ferrite shielding on the high-frequency side.
-
-## The lanyard tab
-
-The slotted tab past the far end copies the original's in spirit and is a placeholder; its shape will change.
+`out/spacer-print.stl` lies with the far end's top face on the bed. The face under the antenna board then sits
+1.0 mm above the bed and needs supports (organic supports with an interface layer suit it); the reliefs face up and
+need none. Sand that face flat after removing the supports: the antenna board seats on it. PETG or stiffer; fine
+layers (0.12 mm) suit the 1.1 mm roofs over the switches. Every corner inside is 0.6 mm round or more. Milled from a
+plastic sheet it takes two setups, one for each face. Keep it non-metallic: a metal frame sits between the two coils
+and needs ferrite shielding on the high-frequency side.
 
 ## Building and checking
 
 ```sh
 make            # out/spacer.stl, out/spacer-print.stl, docs/clearance-map.png
 make check      # the spacer against the boards; non-zero exit on any failure
-make selftest   # plants seven faults and expects the check to catch each
+make selftest   # plants ten faults and expects the check to catch each
 make keepouts   # re-read board/keepouts.json from the Gerbers
 ```
 
@@ -73,7 +84,8 @@ Needs [OpenSCAD](https://openscad.org) (2026 snapshots or 2021.01), [uv](https:/
 | posts_short | the posts stop 0.5 mm or more under the antenna board, so the spacer sets the gap |
 | screw | the screw's tip stays inside the main board, with 2.5 mm or more of thread engaged |
 | roof | every relief leaves 0.8 mm or more above it |
-| outline | the part stays within the board outline but for the lanyard tab |
+| outline | the part stays within the board outline but for the far end |
+| lip | the thickened end is flush with both boards' outer faces, 0.15 mm or more off their edges, and nowhere thinner than 0.8 mm |
 
 ## Where the numbers come from
 

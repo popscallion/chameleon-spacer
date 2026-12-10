@@ -75,22 +75,35 @@ FAR_RELIEF_DEPTH = 1.5;   // ESTIMATE: the tallest looks like an SC-70-6 (1.0 mm
 //   HOLE "follow"    the outline offset in by WALL, stopped HOLE_GAP short of the board's edge: an even wall
 //   HOLE "round"     a round hole HOLE_D across, centred on the end's own arc (the tongue's or the lug's)
 //   HOLE "corners"   two round holes HOLE_D across, each centred on one of the plinth's corner arcs
+//   HOLE "centre"    a round hole HOLE_D across on the centre line, HOLE_GAP clear of the board's edge
+// The chosen end: a full-width round end flowing out of the board's corners, a centred 2.5 mm hole, and the part
+// past the board's outline thickened to sit flush with both boards' outer faces (LIP_*, below).
 TAB = true;
-STYLE = "chamfer";
-HOLE = "slot";
-TAB_LEN = 6.5;        // past the board's far edge
+STYLE = "hull";
+HOLE = "centre";
+TAB_LEN = 7.0;        // past the board's far edge: the hole's 2.45 mm plus a 3.3 mm ligament, rounded up
 TAB_CHAMFER = 4.0;
 TONGUE_W = 11.6;
 FILLET_R = 2.0;       // concave rounds where the end meets the board
 LUG_AT = [9.0, -43.0];
 LUG_R = 3.6;
-END_R = 4.0;          // STYLE "hull": the end arc's radius (its centre is TAB_LEN - END_R past the board's edge)
+END_R = 12.15;        // STYLE "hull": the end arc's radius (its centre is TAB_LEN - END_R past the board's edge)
 SLOT = [10.0, 2.6];   // slot for a split ring or cord
 SLOT_Y = 3.2;         // slot centre past the board edge
 WALL = 2.5;           // ESTIMATE: a PETG wall that takes a split ring's pull
 HOLE_GAP = 1.2;       // between the board's edge and the hole, so the boards never overhang it
 HOLE_R = 1.0;         // rounds the hole's corners where it is stopped short of the board
-HOLE_D = 4.0;
+HOLE_D = 2.5;
+
+/* [Flush end] */
+// Past the board's outline the part is as thick as the whole stack, so its faces run flush with the boards' outer
+// faces (the main board's domed overlay stands proud of it). It stays LIP_CLEAR off the board's edge, and
+// slivers thinner than LIP_MIN, where the round end meets the board's sides, are left at the spacer's thickness.
+LIP = true;
+LIP_ABOVE = 1.0;      // = the antenna board's thickness (CALIPER)
+LIP_BELOW = 1.0;      // = the main board's thickness (taken as the antenna board's: not measurable through its overlay)
+LIP_CLEAR = 0.2;      // a side, ESTIMATE for a print
+LIP_MIN = 0.8;        // a printable wall (two 0.4 mm lines)
 
 /* [Output] */
 PRINT_ORIENTATION = false;   // true: flip so the flat antenna-side face lies on the bed (no supports)
@@ -136,6 +149,7 @@ module lanyard_hole() {
         translate([-BOARD_W, y - TAB_LEN - 1]) square([2 * BOARD_W, TAB_LEN + 1 - HOLE_GAP]);
     }
     if (HOLE == "round") end_arc_centre() circle(d = HOLE_D);
+    if (HOLE == "centre") translate([0, y - HOLE_GAP - HOLE_D / 2]) circle(d = HOLE_D);
     if (HOLE == "corners") for (s = [-1, 1]) translate([s * (BOARD_W / 2 - BOARD_R), y - TAB_LEN + BOARD_R]) circle(d = HOLE_D);
 }
 
@@ -169,11 +183,20 @@ module reliefs() {
     translate([a[0], b[1], -1]) cube([b[0] - a[0], a[1] - b[1], FAR_RELIEF_DEPTH + 1]);
 }
 
+module lip_region() {   // the part's outline beyond the board's, clear of it, without slivers
+    offset(r = LIP_MIN / 2) offset(r = -LIP_MIN / 2) difference() {
+        footprint();
+        offset(r = LIP_CLEAR) board_outline();
+        through_cuts();
+    }
+}
+
 module spacer() {
     difference() {
         linear_extrude(GAP) difference() { footprint(); through_cuts(); }
         reliefs();
     }
+    if (TAB && LIP) translate([0, 0, -LIP_BELOW]) linear_extrude(LIP_BELOW + GAP + LIP_ABOVE) lip_region();
 }
 
 // Numbers the check reads (tools/check.py); keep them in step with the parameters above.
@@ -181,13 +204,17 @@ echo(str("CHECK GAP=", GAP, " USB_H=", USB_H, " POST_H=", POST_H, " BOARD_T=", B
          " POST_D=", POST_D, " BATTERY_X=", BATTERY[0], " BATTERY_Y=", BATTERY[1], " BATTERY_Z=", BATTERY[2],
          " SWITCH_POCKET_DEPTH=", SWITCH_POCKET_DEPTH, " BRIDGE_RELIEF_DEPTH=", BRIDGE_RELIEF_DEPTH,
          " FRONT_PADS_DEPTH=", FRONT_PADS_DEPTH, " FAR_RELIEF_DEPTH=", FAR_RELIEF_DEPTH, " USB_X=", USB_X, " USB_W=", USB_W, " WINDOW_Y0=", WINDOW_Y0,
-         " WINDOW_Y1=", WINDOW_Y1, " BOARD_W=", BOARD_W, " BOARD_L=", BOARD_L, " TAB_LEN=", (TAB ? TAB_LEN : 0)));
+         " WINDOW_Y1=", WINDOW_Y1, " BOARD_W=", BOARD_W, " BOARD_L=", BOARD_L, " BOARD_R=", BOARD_R, " TAB_LEN=", (TAB ? TAB_LEN : 0),
+         " LIP=", (TAB && LIP ? 1 : 0), " LIP_ABOVE=", LIP_ABOVE, " LIP_BELOW=", LIP_BELOW, " LIP_CLEAR=", LIP_CLEAR,
+         " LIP_MIN=", LIP_MIN));
 
-// SLICE selects a 2D section for the check: 0 = the solid; 1 = the main-board face; 2 = mid-height; 3 = the antenna face.
+// SLICE selects a 2D section for the check: 0 = the solid; 1 = the main-board face; 2 = mid-height; 3 = the antenna
+// face; 4 = halfway up the end's raised part, beside the antenna board; 5 = halfway down it, beside the main board.
 SLICE = 0;
 if (SLICE == 0) {
-    if (PRINT_ORIENTATION) translate([0, 0, GAP]) mirror([0, 0, 1]) spacer(); else spacer();
+    // print orientation: the end's top face on the bed; the antenna-side face then needs supports LIP_ABOVE high
+    if (PRINT_ORIENTATION) translate([0, 0, GAP + (TAB && LIP ? LIP_ABOVE : 0)]) mirror([0, 0, 1]) spacer(); else spacer();
 } else {
-    z = SLICE == 1 ? 0.05 : SLICE == 2 ? GAP / 2 : GAP - 0.05;
+    z = SLICE == 1 ? 0.05 : SLICE == 2 ? GAP / 2 : SLICE == 3 ? GAP - 0.05 : SLICE == 4 ? GAP + LIP_ABOVE / 2 : -LIP_BELOW / 2;
     projection(cut = true) translate([0, 0, -z]) spacer();
 }
