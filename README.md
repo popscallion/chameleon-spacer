@@ -70,7 +70,7 @@ and needs ferrite shielding on the high-frequency side.
 ```sh
 make            # out/spacer.stl, out/spacer-print.stl, docs/clearance-map.png
 make check      # the spacer against the boards; non-zero exit on any failure
-make selftest   # plants ten faults and expects the check to catch each
+make selftest   # plants twelve faults and expects the check to catch each
 make keepouts   # re-read board/keepouts.json from the Gerbers
 ```
 
@@ -87,7 +87,8 @@ Needs [OpenSCAD](https://openscad.org) (2026 snapshots or 2021.01), [uv](https:/
 | screw | the screw's tip stays inside the main board, with 2.5 mm or more of thread engaged |
 | roof | every relief leaves 0.8 mm or more above it |
 | outline | the part stays within the board outline but for the far end |
-| lip | the thickened end is flush with both boards' outer faces, 0.15 mm or more off their edges, and nowhere thinner than 0.8 mm |
+| lip | the thickened end is flush with both boards' outer faces, 0.15 mm or more off their edges, nowhere thinner than 0.8 mm, and the lanyard hole is ringed by material |
+| mesh | the exported mesh is closed and clean once vertices within 10 µm are merged, as a slicer does |
 
 ## Where the numbers come from
 

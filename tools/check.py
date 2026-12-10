@@ -13,6 +13,8 @@ echoes:
   screw        the screw's tip stays inside the main board (not through its outer face), with 2.5 mm or more of thread
                in the post
   roof         every relief leaves 0.8 mm or more of material above it
+  mesh         the exported mesh is closed and clean once vertices within 10 um are merged (as a slicer does):
+               every edge is shared by exactly two faces, and no face collapses
   outline      the part stays within the board's outline (grown 0.05 mm) but for the lanyard tab
   lip          where the end is thickened, its faces sit flush with both boards' outer faces, it stays 0.15 mm or
                more off the boards' edges at both levels, nothing of it is thinner than 0.8 mm, and material rings the
@@ -81,6 +83,7 @@ def build(defines):
     with tempfile.TemporaryDirectory() as td:
         td = pathlib.Path(td)
         log = openscad(defines, td / "solid.stl", 0)
+        mesh_edges = edge_use(td / "solid.stl")
         slices = {}
         for n, name in [(1, "bottom"), (2, "mid"), (3, "top"), (4, "lip_above"), (5, "lip_below")]:
             openscad(defines, td / f"{name}.svg", n)
@@ -89,7 +92,26 @@ def build(defines):
     if not m:
         raise SystemExit("spacer.scad did not echo its CHECK line")
     nums = {k: float(v) for k, v in (kv.split("=") for kv in m.group(1).split())}
+    nums["_bad_edges"] = mesh_edges
     return nums, slices
+
+
+def edge_use(stl, digits=5):
+    """Edges not shared by exactly two faces, once vertices closer than 10 um are merged, as a slicer merges them
+    (exact coordinates hide near-duplicate vertices that booleans leave where two cuts meet). A face that collapses
+    in the merge counts as one bad edge."""
+    from collections import Counter
+    verts = re.findall(r"vertex\s+(\S+)\s+(\S+)\s+(\S+)", stl.read_text())
+    key = lambda v: tuple(round(float(x), digits) + 0.0 for x in v)
+    use, collapsed = Counter(), 0
+    for i in range(0, len(verts) - 2, 3):
+        a, b, c = key(verts[i]), key(verts[i + 1]), key(verts[i + 2])
+        if len({a, b, c}) < 3:
+            collapsed += 1
+            continue
+        for e in ((a, b), (b, c), (c, a)):
+            use[tuple(sorted(e))] += 1
+    return sum(1 for n in use.values() if n != 2) + collapsed
 
 
 def rows(defines):
@@ -146,6 +168,8 @@ def rows(defines):
     row("roof", not thin, f"reliefs {', '.join(f'{k}={v}' for k, v in depths.items())}; thinnest roof "
         f"{min(p['GAP'] - v for v in depths.values()):.2f} mm (need {MIN_ROOF})" + (f"; too thin: {thin}" if thin else ""))
 
+    row("mesh", p["_bad_edges"] == 0, f"{int(p['_bad_edges'])} edges not shared by exactly two faces")
+
     o = KEEP["outline_main"]
     allowed = box(o["x0"], o["y0"], o["x1"], o["y1"]).buffer(OUTLINE_GROW, join_style=2)
     allowed = unary_union([allowed, box(o["x0"] - 1, o["y0"] - p["TAB_LEN"] - 1, o["x1"] + 1, o["y0"] + 5.8)])
@@ -189,6 +213,7 @@ PLANTED = [
     ("LIP_ABOVE=0.6", "lip"),               # the raised end stops short of the antenna board's face
     ("LIP_MIN=0.01", "lip"),                # slivers left where the round end meets the board's sides
     ("HOLE_GAP=0.3", "lip"),                # the hole breaks into the seam: no ring of material round it
+    ("CHAMFER_INSET=0", "mesh"),            # two cuts that meet in one circle: edges shared by four faces
 ]
 
 

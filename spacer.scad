@@ -52,6 +52,8 @@ USB_NOTCH_DEPTH = 8.0;   // notch reaches y = -8.0: the body is 7.35 deep (DATAS
 USB_CLEAR = 0.3;      // a side, ESTIMATE
 BRIDGE_RELIEF_TO = -12.8;   // relief behind the socket, over its pads and two parts at y -11.35..-12.35 (GERBER)
 BRIDGE_RELIEF_DEPTH = 1.5;  // ESTIMATE: solder and small passives; leaves a 1.6 mm bridge between the ears
+BRIDGE_OVERLAP = 1.0;       // how far that relief runs on into the USB-C notch: cuts that only meet leave a mesh whose
+                            // edges are shared by four faces (0.01 here did, from the first build until 2026-12-10)
 FRONT_PADS_POCKET = [[4.5, -1.7], [6.7, -3.4]];   // one pad each side at x 5.34..6.34, y -2.04..-3.04 (GERBER), + clearance
 FRONT_PADS_DEPTH = 1.2;     // ESTIMATE (a 1 x 1 mm pad: a small part, under 1 mm tall)
 
@@ -109,6 +111,8 @@ LIP_CLEAR = 0.2;      // a side, ESTIMATE for a print
 LIP_MIN = 0.8;        // a printable wall (two 0.4 mm lines)
 EDGE_R = 1.0;         // rounds the end's outer edge, top and bottom (at 1.0 the round spans the raised part exactly)
 HOLE_CHAMFER = 0.5;   // 45-degree chamfer on both mouths of the lanyard hole
+CHAMFER_INSET = 0.1;  // each chamfer cone starts this far inside the hole's wall: a cone meeting the hole in one
+                      // exact circle left edges shared by four and six faces (found 2026-12-10)
 
 /* [Output] */
 PRINT_ORIENTATION = false;   // true: flip so the flat antenna-side face lies on the bed (no supports)
@@ -178,8 +182,9 @@ module through_cuts() {
 module reliefs() {
     for (b = BUTTONS) translate([b[0] - SWITCH_POCKET[0] / 2, b[1] - SWITCH_POCKET[1] / 2, -1])
         cube([SWITCH_POCKET[0], SWITCH_POCKET[1], SWITCH_POCKET_DEPTH + 1]);
-    translate([USB_X - USB_W / 2 - USB_CLEAR, BRIDGE_RELIEF_TO, -1])
-        cube([USB_W + 2 * USB_CLEAR, -USB_NOTCH_DEPTH - BRIDGE_RELIEF_TO + 0.01, BRIDGE_RELIEF_DEPTH + 1]);
+    // 0.2 mm a side narrower than the notch, so the two cuts' sides never lie in one plane (that left zero-area faces)
+    translate([USB_X - USB_W / 2 - USB_CLEAR + 0.2, BRIDGE_RELIEF_TO, -1])
+        cube([USB_W + 2 * USB_CLEAR - 0.4, -USB_NOTCH_DEPTH - BRIDGE_RELIEF_TO + BRIDGE_OVERLAP, BRIDGE_RELIEF_DEPTH + 1]);
     for (s = [-1, 1]) {
         a = FRONT_PADS_POCKET[0]; b = FRONT_PADS_POCKET[1];
         translate([s > 0 ? a[0] : -b[0], b[1], -1]) cube([b[0] - a[0], a[1] - b[1], FRONT_PADS_DEPTH + 1]);
@@ -206,8 +211,10 @@ module lip_region() {
 
 // The whole stack's outline as a slab with its outer edges rounded EDGE_R, top and bottom. The footprint is convex
 // (the board's rounded rectangle and a hull that contains its far corners), so this Minkowski sum is exact and quick.
+// It stands 0.01 mm proud of the part top and bottom: a faceted sphere's first ring sits just under its pole, and
+// flush it left a 1 um ledge of zero-area faces on the end's flat faces.
 module rounded_slab() {
-    z0 = -LIP_BELOW; h = LIP_BELOW + GAP + LIP_ABOVE;
+    z0 = -LIP_BELOW - 0.01; h = LIP_BELOW + GAP + LIP_ABOVE + 0.02;
     minkowski() {
         translate([0, 0, z0 + EDGE_R]) linear_extrude(max(0.01, h - 2 * EDGE_R)) offset(delta = -EDGE_R) footprint();
         sphere(r = EDGE_R);
@@ -218,8 +225,10 @@ module hole_chamfers() {
     if (HOLE == "centre" && HOLE_CHAMFER > 0) {
         c = HOLE_CHAMFER; y = -BOARD_L - HOLE_GAP - HOLE_D / 2;
         top = GAP + (LIP ? LIP_ABOVE : 0); bottom = LIP ? -LIP_BELOW : 0;
-        translate([0, y, top - c]) cylinder(h = c + 0.01, d1 = HOLE_D, d2 = HOLE_D + 2 * c + 0.02);
-        translate([0, y, bottom - 0.01]) cylinder(h = c + 0.01, d1 = HOLE_D + 2 * c + 0.02, d2 = HOLE_D);
+        e = CHAMFER_INSET;
+        // turned off the hole's facets, so the two meet across faces, not at the hole's own vertices
+        translate([0, y, top - c - e]) rotate(0.37) cylinder(h = c + e + 0.01, d1 = HOLE_D - 2 * e, d2 = HOLE_D + 2 * c + 0.02);
+        translate([0, y, bottom - 0.01]) rotate(0.37) cylinder(h = c + e + 0.01, d1 = HOLE_D + 2 * c + 0.02, d2 = HOLE_D - 2 * e);
     }
 }
 
