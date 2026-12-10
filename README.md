@@ -75,7 +75,7 @@ and needs ferrite shielding on the high-frequency side.
 | `out/spacer.stl` | the part as it sits in the device (main-board face down), binary STL, millimetres: for printing services and slicers |
 | `out/spacer-print.stl` | the same, laid for a home printer: the far end's top face on the bed |
 | `out/spacer.3mf` | the part as it sits, 3MF (units carried in the file) |
-| `out/spacer.step` | `make step`: a STEP solid for machining services that take STEP only. It is faceted (the mesh's triangles sewn into one closed solid), about 50 MB, so it is made on demand and not kept here |
+| `out/spacer.step` | `make step`: a STEP solid for machining services that take STEP only. It is faceted (the mesh's triangles sewn into one closed solid), about 50 MB (10 MB zipped as `out/spacer.step.zip`), so it is made on demand and not kept here |
 
 A smooth (B-rep) STEP would need the part drawn in a B-rep CAD kernel; OpenSCAD writes meshes only.
 
@@ -83,7 +83,7 @@ A smooth (B-rep) STEP would need the part drawn in a B-rep CAD kernel; OpenSCAD 
 
 ```sh
 make            # out/spacer.stl, out/spacer-print.stl, out/spacer.3mf, docs/clearance-map.png
-make step       # out/spacer.step (faceted, about 50 MB)
+make step       # out/spacer.step (faceted, about 50 MB) and out/spacer.step.zip
 make check      # the spacer against the boards; non-zero exit on any failure
 make selftest   # plants thirteen faults and expects the check to catch each
 make keepouts   # re-read board/keepouts.json from the Gerbers
