@@ -1,0 +1,143 @@
+// A thinner middle spacer for the Chameleon Ultra.
+//
+// The Chameleon Ultra is two boards stacked: the main board (USB-C socket, two buttons, the battery on its
+// inner face) and the antenna board, with a printed spacer between them holding the battery. The boards
+// rest on the spacer, so its thickness sets the stack's height. This spacer is 3.1 mm thick, 0.5 mm less
+// than the original's 3.6 mm.
+//
+// Coordinates are the boards' own (see board/keepouts.json): x across the board, 0 on its centre line;
+// y along it, 0 at the USB-C edge, negative towards the far end; z up from the main board's inner face,
+// so z = 0 is the face that sits on the main board and z = GAP the face the antenna board rests on.
+//
+// Every number says where it comes from:
+//   GERBER    measured from the published Gerbers (tools/keepouts.py writes board/keepouts.json)
+//   CALIPER   measured on a unit with calipers
+//   DATASHEET from a part's datasheet
+//   ESTIMATE  a judgement, to be confirmed by a test print
+//
+// Build: openscad -o out/spacer.stl spacer.scad   (or `make`)
+// Check: uv run ... python tools/check.py          (or `make check`; see README)
+
+$fn = 64;
+
+/* [Stack] */
+GAP = 3.1;            // the spacer's thickness = the gap between the boards. Original 3.6 (CALIPER).
+USB_H = 3.0;          // USB-C socket's height above the main board (CALIPER; a matching socket is 3.16, DATASHEET)
+POST_H = 2.0;         // brass posts' height above the main board (CALIPER); they stop short of the antenna board
+BOARD_T = 1.0;        // each board's thickness (CALIPER on the antenna board; the main board assumed the same)
+BATTERY = [20.0, 20.0, 2.7];   // 302020 LiPo cell as fitted, 90 mAh (CALIPER)
+SCREW_L = 5.0;        // M1.4 screw length under the head (the original is 5.5)
+
+/* [Board] */
+BOARD_W = 24.30;      // GERBER
+BOARD_L = 40.45;      // GERBER
+BOARD_R = 5.80;       // corner radius, GERBER
+
+/* [Posts and buttons] */
+POSTS = [[-7.5, -4.5], [7.5, -4.5], [-7.5, -35.95], [7.5, -35.95]];  // GERBER (plated 2.54 mm holes)
+POST_D = 2.5;         // post diameter, ESTIMATE: it sits in a 2.54 mm hole (GERBER)
+POST_HOLE_D = 3.0;    // ESTIMATE: 0.25 mm a side around the post; also clears the M1.4 screw
+BUTTONS = [[-7.8, -10.2], [7.8, -10.2]];  // switch centres, GERBER (centre of each 4-pad footprint)
+STEM_HOLE_D = 3.0;    // through-hole for the switch's stem, ESTIMATE (the antenna board's hole is 2.2, GERBER)
+SWITCH_POCKET = [5.2, 8.1];   // relief over each switch and its pads: the pads span 4.6 x 7.5 (GERBER) + 0.3 a side
+SWITCH_POCKET_DEPTH = 2.0;    // ESTIMATE: the switch body's height is not measured; leaves a 1.1 mm roof
+
+/* [USB-C] */
+USB_X = 0.05;         // socket centre line, GERBER (its shell slots sit at x -4.27 and 4.37)
+USB_W = 8.94;         // body width, DATASHEET (HRO TYPE-C-31-M-12 matches the footprint)
+USB_NOTCH_DEPTH = 8.0;   // notch reaches y = -8.0: the body is 7.35 deep (DATASHEET) and its pads start at y -7.05 (GERBER)
+USB_CLEAR = 0.3;      // a side, ESTIMATE
+BRIDGE_RELIEF_TO = -12.8;   // relief behind the socket, over its pads and two parts at y -11.35..-12.35 (GERBER)
+BRIDGE_RELIEF_DEPTH = 1.5;  // ESTIMATE: solder and small passives; leaves a 1.6 mm bridge between the ears
+FRONT_PADS_POCKET = [[4.5, -1.7], [6.7, -3.4]];   // one pad each side at x 5.34..6.34, y -2.04..-3.04 (GERBER), + clearance
+FRONT_PADS_DEPTH = 1.2;     // ESTIMATE (a 1 x 1 mm pad: a small part, under 1 mm tall)
+
+/* [Battery window] */
+WINDOW_X = 10.95;     // half-width: 21.9 wide, for a 20 mm cell and its leads (a 1.2 mm wall each side)
+WINDOW_Y0 = -14.0;    // starts just past the switches (their pads end at y -13.95, GERBER)
+WINDOW_Y1 = -35.2;    // ends 0.75 mm short of the far posts' centres, so their holes open into it
+WINDOW_R = 0.6;       // inner corner radius: printable, and a 1.2 mm end mill can cut it
+
+/* [Far end] */
+FAR_RELIEF = [[-1.8, -34.4], [5.2, -37.8]];  // over the parts at x -1.35..4.74, y -34.87..-37.26 (GERBER), + ~0.45
+FAR_RELIEF_DEPTH = 1.5;   // ESTIMATE: the tallest looks like an SC-70-6 (1.0 mm, DATASHEET)
+
+/* [Lanyard tab: a placeholder, to be designed] */
+TAB = true;
+TAB_LEN = 6.5;        // past the board's far edge, ESTIMATE from photos of the original
+TAB_CHAMFER = 4.0;
+SLOT = [10.0, 2.6];   // slot for a split ring or cord
+SLOT_Y = 3.2;         // slot centre past the board edge
+
+/* [Output] */
+PRINT_ORIENTATION = false;   // true: flip so the flat antenna-side face lies on the bed (no supports)
+
+module rounded_rect(x0, y0, x1, y1, r) {
+    hull() for (x = [x0 + r, x1 - r], y = [y0 + r, y1 - r]) translate([x, y]) circle(r = r);
+}
+
+module board_outline() {
+    rounded_rect(-BOARD_W / 2, -BOARD_L, BOARD_W / 2, 0, BOARD_R);
+}
+
+module tab_outline() {
+    y = -BOARD_L;
+    hull() {
+        translate([-BOARD_W / 2, y + BOARD_R]) square([BOARD_W, 0.01]);
+        translate([-BOARD_W / 2 + TAB_CHAMFER, y - TAB_LEN]) square([BOARD_W - 2 * TAB_CHAMFER, 0.01]);
+        for (s = [-1, 1]) translate([s * (BOARD_W / 2 - 0.01) - (s > 0 ? 0 : 0), y - TAB_LEN + TAB_CHAMFER]) square([0.01, 0.01], center = true);
+    }
+}
+
+module footprint() {
+    union() {
+        board_outline();
+        if (TAB) tab_outline();
+    }
+}
+
+// Through-cuts: window, USB-C notch, post holes, stem holes, lanyard slot.
+module through_cuts() {
+    rounded_rect(-WINDOW_X, WINDOW_Y1, WINDOW_X, WINDOW_Y0, WINDOW_R);
+    translate([USB_X - USB_W / 2 - USB_CLEAR, -USB_NOTCH_DEPTH]) square([USB_W + 2 * USB_CLEAR, USB_NOTCH_DEPTH + 1]);
+    for (p = POSTS) translate(p) circle(d = POST_HOLE_D);
+    for (b = BUTTONS) translate(b) circle(d = STEM_HOLE_D);
+    if (TAB) translate([0, -BOARD_L - SLOT_Y]) hull() for (s = [-1, 1]) translate([s * (SLOT[0] - SLOT[1]) / 2, 0]) circle(d = SLOT[1]);
+}
+
+// Reliefs cut up from the main-board face (z = 0), each over components on the main board's inner face.
+module reliefs() {
+    for (b = BUTTONS) translate([b[0] - SWITCH_POCKET[0] / 2, b[1] - SWITCH_POCKET[1] / 2, -1])
+        cube([SWITCH_POCKET[0], SWITCH_POCKET[1], SWITCH_POCKET_DEPTH + 1]);
+    translate([USB_X - USB_W / 2 - USB_CLEAR, BRIDGE_RELIEF_TO, -1])
+        cube([USB_W + 2 * USB_CLEAR, -USB_NOTCH_DEPTH - BRIDGE_RELIEF_TO + 0.01, BRIDGE_RELIEF_DEPTH + 1]);
+    for (s = [-1, 1]) {
+        a = FRONT_PADS_POCKET[0]; b = FRONT_PADS_POCKET[1];
+        translate([s > 0 ? a[0] : -b[0], b[1], -1]) cube([b[0] - a[0], a[1] - b[1], FRONT_PADS_DEPTH + 1]);
+    }
+    a = FAR_RELIEF[0]; b = FAR_RELIEF[1];
+    translate([a[0], b[1], -1]) cube([b[0] - a[0], a[1] - b[1], FAR_RELIEF_DEPTH + 1]);
+}
+
+module spacer() {
+    difference() {
+        linear_extrude(GAP) difference() { footprint(); through_cuts(); }
+        reliefs();
+    }
+}
+
+// Numbers the check reads (tools/check.py); keep them in step with the parameters above.
+echo(str("CHECK GAP=", GAP, " USB_H=", USB_H, " POST_H=", POST_H, " BOARD_T=", BOARD_T, " SCREW_L=", SCREW_L,
+         " POST_D=", POST_D, " BATTERY_X=", BATTERY[0], " BATTERY_Y=", BATTERY[1], " BATTERY_Z=", BATTERY[2],
+         " SWITCH_POCKET_DEPTH=", SWITCH_POCKET_DEPTH, " BRIDGE_RELIEF_DEPTH=", BRIDGE_RELIEF_DEPTH,
+         " FRONT_PADS_DEPTH=", FRONT_PADS_DEPTH, " FAR_RELIEF_DEPTH=", FAR_RELIEF_DEPTH, " USB_X=", USB_X, " USB_W=", USB_W, " WINDOW_Y0=", WINDOW_Y0,
+         " WINDOW_Y1=", WINDOW_Y1, " BOARD_W=", BOARD_W, " BOARD_L=", BOARD_L, " TAB_LEN=", (TAB ? TAB_LEN : 0)));
+
+// SLICE selects a 2D section for the check: 0 = the solid; 1 = the main-board face; 2 = mid-height; 3 = the antenna face.
+SLICE = 0;
+if (SLICE == 0) {
+    if (PRINT_ORIENTATION) translate([0, 0, GAP]) mirror([0, 0, 1]) spacer(); else spacer();
+} else {
+    z = SLICE == 1 ? 0.05 : SLICE == 2 ? GAP / 2 : GAP - 0.05;
+    projection(cut = true) translate([0, 0, -z]) spacer();
+}

@@ -1,0 +1,194 @@
+"""Check the built spacer against the boards. Exits non-zero on any failure.
+
+It slices the part as OpenSCAD builds it (not a second drawing of it) and compares each slice with the
+board data in board/keepouts.json (from the published Gerbers) and the stack's numbers, which spacer.scad
+echoes:
+
+  contact      no part of the face on the main board lands on a component pad (each pad grown 0.25 mm)
+  posts        each post (and the M1.4 screw in it) passes its hole with 0.2 mm or more to spare
+  usb          the USB-C notch clears the socket's body by 0.2 mm or more, and the socket clears the
+               antenna board by 0.1 mm or more
+  battery      a 20 x 20 mm cell, grown 0.2 mm a side, fits the window at mid-height
+  posts_short  the posts stop 0.5 mm or more below the antenna board, so the spacer, not the posts, sets the gap
+  screw        the screw's tip stays inside the main board (not through its outer face), with 2.5 mm or more of thread
+               in the post
+  roof         every relief leaves 0.8 mm or more of material above it
+  outline      the part stays within the board's outline (grown 0.05 mm) but for the lanyard tab
+
+Run:   uv run --python 3.12 --with shapely==2.1.2 python tools/check.py [-D NAME=VALUE ...]
+Self-test (plants faults and expects each to fail):  ... python tools/check.py --selftest
+"""
+
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+from shapely.geometry import Point, Polygon, box
+from shapely.ops import unary_union
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCAD = ROOT / "spacer.scad"
+KEEP = json.loads((ROOT / "board" / "keepouts.json").read_text())
+
+PAD_GROW = 0.25        # mm around each pad: solder fillets and the part's body overhang (estimate)
+POST_CLEAR = 0.2
+USB_BODY_CLEAR = 0.2
+USB_TOP_CLEAR = 0.1
+BATTERY_GROW = 0.2
+POST_TOP_CLEAR = 0.5
+SCREW_TIP_MARGIN = 0.05
+SCREW_MIN_THREAD = 2.5
+MIN_ROOF = 0.8
+OUTLINE_GROW = 0.05
+SCREW_D = 1.4
+
+
+def openscad(defines, out, slice_):
+    args = ["openscad", "-o", str(out), "-D", f"SLICE={slice_}"]
+    for d in defines:
+        args += ["-D", d]
+    r = subprocess.run(args + [str(SCAD)], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"openscad failed:\n{r.stderr}")
+    return r.stderr
+
+
+def svg_polygons(path):
+    """OpenSCAD's 2D SVG: one <path> with absolute M/L/z rings; y is flipped (SVG down = model -y)."""
+    text = path.read_text()
+    rings = []
+    for d in re.findall(r'd="([^"]+)"', text):
+        for ring in re.split(r"[zZ]", d):
+            pts = [(float(x), -float(y)) for x, y in re.findall(r"(-?[\d.]+)[ ,](-?[\d.]+)", ring)]
+            if len(pts) >= 3:
+                rings.append(Polygon(pts).buffer(0))
+    # even-odd fill: rings nest; XOR them
+    shape = Polygon()
+    for r in rings:
+        shape = shape.symmetric_difference(r)
+    return shape
+
+
+def build(defines):
+    with tempfile.TemporaryDirectory() as td:
+        td = pathlib.Path(td)
+        log = openscad(defines, td / "solid.stl", 0)
+        slices = {}
+        for n, name in [(1, "bottom"), (2, "mid"), (3, "top")]:
+            openscad(defines, td / f"{name}.svg", n)
+            slices[name] = svg_polygons(td / f"{name}.svg")
+    m = re.search(r'ECHO: "CHECK ([^"]+)"', log)
+    if not m:
+        raise SystemExit("spacer.scad did not echo its CHECK line")
+    nums = {k: float(v) for k, v in (kv.split("=") for kv in m.group(1).split())}
+    return nums, slices
+
+
+def rows(defines):
+    p, s = build(defines)
+    out = []
+
+    def row(name, ok, detail):
+        out.append((name, bool(ok), detail))
+
+    # contact: pads under the main-board face
+    pads = [box(c["x0"], c["y0"], c["x1"], c["y1"]).buffer(PAD_GROW, join_style=2) for c in KEEP["inner_face_pad_clusters"]]
+    hits = [i for i, pad in enumerate(pads) if s["bottom"].intersection(pad).area > 1e-4]
+    row("contact", not hits, f"{len(pads)} pad clusters, {len(hits)} under the main-board face"
+        + (f": clusters {hits}" if hits else ""))
+
+    # posts: holes at every slice clear the post (bottom, up to its height) and the screw (above)
+    worst = 99.0
+    for h in KEEP["post_holes"]:
+        c = Point(h["x"], h["y"])
+        post = c.buffer(p["POST_D"] / 2)
+        screw = c.buffer(SCREW_D / 2)
+        for name, sh in s.items():
+            body = post if name == "bottom" or (name == "mid" and p["GAP"] / 2 < p["POST_H"]) else screw
+            gap = sh.distance(body) if not sh.intersects(body) else -sh.intersection(body).area
+            worst = min(worst, gap)
+    row("posts", worst >= POST_CLEAR - 1e-6, f"least clearance {worst:.2f} mm (need {POST_CLEAR})")
+
+    # usb: notch vs body footprint, and height vs gap
+    usb = box(p["USB_X"] - p["USB_W"] / 2, -7.35, p["USB_X"] + p["USB_W"] / 2, 0.5)
+    d = min(sh.distance(usb) if not sh.intersects(usb) else -1.0 for sh in s.values())
+    row("usb", d >= USB_BODY_CLEAR - 1e-6 and p["GAP"] - p["USB_H"] >= USB_TOP_CLEAR - 1e-6,
+        f"notch clears the body by {d:.2f} mm (need {USB_BODY_CLEAR}); socket {p['USB_H']} under a {p['GAP']} gap "
+        f"leaves {p['GAP'] - p['USB_H']:.2f} mm (need {USB_TOP_CLEAR})")
+
+    # battery: a grown cell placed in the window, from its start
+    y0 = p["WINDOW_Y0"] - 0.3
+    cell = box(-p["BATTERY_X"] / 2 - BATTERY_GROW, y0 - p["BATTERY_Y"] - 2 * BATTERY_GROW, p["BATTERY_X"] / 2 + BATTERY_GROW, y0)
+    over = s["mid"].intersection(cell).area
+    row("battery", over < 1e-4 and p["BATTERY_Z"] < p["GAP"],
+        f"{over:.3f} mm2 of spacer inside the grown cell; cell {p['BATTERY_Z']} tall in a {p['GAP']} gap")
+
+    row("posts_short", p["GAP"] - p["POST_H"] >= POST_TOP_CLEAR - 1e-6,
+        f"posts {p['POST_H']} tall stop {p['GAP'] - p['POST_H']:.2f} mm under the antenna board (need {POST_TOP_CLEAR})")
+
+    stack = p["BOARD_T"] + p["GAP"] + p["BOARD_T"]
+    thread = p["SCREW_L"] - p["BOARD_T"] - (p["GAP"] - p["POST_H"])
+    row("screw", p["SCREW_L"] <= stack - SCREW_TIP_MARGIN + 1e-6 and thread >= SCREW_MIN_THREAD - 1e-6,
+        f"{p['SCREW_L']} mm screw in a {stack:.2f} mm stack: tip {stack - p['SCREW_L']:.2f} mm inside the main board's outer "
+        f"face (need {SCREW_TIP_MARGIN}), {thread:.2f} mm in the post and board (need {SCREW_MIN_THREAD})")
+
+    # roof: every relief is cut up from the main-board face, so what is left above it is the gap less its depth
+    depths = {k: v for k, v in p.items() if k.endswith("_DEPTH")}
+    thin = {k: round(p["GAP"] - v, 2) for k, v in depths.items() if p["GAP"] - v < MIN_ROOF - 1e-6}
+    row("roof", not thin, f"reliefs {', '.join(f'{k}={v}' for k, v in depths.items())}; thinnest roof "
+        f"{min(p['GAP'] - v for v in depths.values()):.2f} mm (need {MIN_ROOF})" + (f"; too thin: {thin}" if thin else ""))
+
+    o = KEEP["outline_main"]
+    allowed = box(o["x0"], o["y0"], o["x1"], o["y1"]).buffer(OUTLINE_GROW, join_style=2)
+    allowed = unary_union([allowed, box(o["x0"] - 1, o["y0"] - p["TAB_LEN"] - 1, o["x1"] + 1, o["y0"] + 5.8)])
+    out_area = s["top"].difference(allowed).area
+    row("outline", out_area < 1e-4, f"{out_area:.3f} mm2 outside the board outline and the tab's band")
+    return out
+
+
+def run(defines, quiet=False):
+    rs = rows(defines)
+    if not quiet:
+        for name, ok, detail in rs:
+            print(f"  {'PASS' if ok else 'FAIL'}  {name:12s} {detail}")
+    return rs
+
+
+PLANTED = [
+    ("GAP=3.0", "usb"),                     # the socket would touch the antenna board
+    ("SWITCH_POCKET_DEPTH=0", "contact"),   # the face lands on the switches' pads
+    ("POST_HOLE_D=2.6", "posts"),           # the hole grips the post
+    ("SCREW_L=5.5", "screw"),               # the original screw would poke through the main board
+    ("WINDOW_X=9.8", "battery"),            # the cell no longer fits
+    ("FAR_RELIEF_DEPTH=2.5", "roof"),       # a relief nearly through the part
+    ("BOARD_W=25.5", "outline"),            # a wall outside the board's edge
+]
+
+
+def selftest():
+    failures = 0
+    plants = PLANTED
+    for define, expect in plants:
+        rs = {n: ok for n, ok, _ in run([define], quiet=True)}
+        caught = not rs[expect]
+        failures += not caught
+        print(f"  {'caught' if caught else 'MISSED'}  -D {define:24s} expected '{expect}' to fail")
+    print(f"self-test: {len(plants) - failures}/{len(plants)} planted faults caught")
+    return failures == 0
+
+
+def main(argv):
+    if "--selftest" in argv:
+        return 0 if selftest() else 1
+    defines = [argv[i + 1] for i, a in enumerate(argv) if a == "-D"]
+    rs = run(defines)
+    bad = [n for n, ok, _ in rs if not ok]
+    print(f"check: {len(rs) - len(bad)}/{len(rs)} pass" + (f"; failing: {', '.join(bad)}" if bad else ""))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
