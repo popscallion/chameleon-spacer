@@ -68,10 +68,22 @@ layers (0.12 mm) suit the 1.1 mm roofs over the switches. Every corner inside is
 plastic sheet it takes two setups, one for each face. Keep it non-metallic: a metal frame sits between the two coils
 and needs ferrite shielding on the high-frequency side.
 
+## Files to print or order
+
+| File | For |
+|---|---|
+| `out/spacer.stl` | the part as it sits in the device (main-board face down), binary STL, millimetres: for printing services and slicers |
+| `out/spacer-print.stl` | the same, laid for a home printer: the far end's top face on the bed |
+| `out/spacer.3mf` | the part as it sits, 3MF (units carried in the file) |
+| `out/spacer.step` | `make step`: a STEP solid for machining services that take STEP only. It is faceted (the mesh's triangles sewn into one closed solid), about 50 MB, so it is made on demand and not kept here |
+
+A smooth (B-rep) STEP would need the part drawn in a B-rep CAD kernel; OpenSCAD writes meshes only.
+
 ## Building and checking
 
 ```sh
-make            # out/spacer.stl, out/spacer-print.stl, docs/clearance-map.png
+make            # out/spacer.stl, out/spacer-print.stl, out/spacer.3mf, docs/clearance-map.png
+make step       # out/spacer.step (faceted, about 50 MB)
 make check      # the spacer against the boards; non-zero exit on any failure
 make selftest   # plants thirteen faults and expects the check to catch each
 make keepouts   # re-read board/keepouts.json from the Gerbers

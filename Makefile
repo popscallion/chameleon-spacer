@@ -1,13 +1,19 @@
 UV := uv run -q --python 3.12
 SHAPELY := --with shapely==2.1.2
 
-all: out/spacer.stl out/spacer-print.stl docs/clearance-map.png
+all: out/spacer.stl out/spacer-print.stl out/spacer.3mf docs/clearance-map.png
 
 out/spacer.stl: spacer.scad
-	openscad -o $@ $<
+	openscad -o $@ --export-format binstl $<
 
 out/spacer-print.stl: spacer.scad
-	openscad -o $@ -D PRINT_ORIENTATION=true $<
+	openscad -o $@ --export-format binstl -D PRINT_ORIENTATION=true $<
+
+out/spacer.3mf: spacer.scad
+	openscad -o $@ $<
+
+step: out/spacer.stl
+	$(UV) --with cadquery-ocp==7.9.3.1.1 python -I tools/to_step.py
 
 docs/clearance-map.png: spacer.scad board/keepouts.json tools/map.py tools/check.py
 	$(UV) $(SHAPELY) python -I tools/map.py
@@ -21,4 +27,4 @@ selftest:
 keepouts:
 	$(UV) --with gerbonara==1.6.3 python -W ignore -I tools/keepouts.py
 
-.PHONY: all check selftest keepouts
+.PHONY: all check selftest keepouts step
