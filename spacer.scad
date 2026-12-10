@@ -62,12 +62,32 @@ WINDOW_R = 0.6;       // inner corner radius: printable, and a 1.2 mm end mill c
 FAR_RELIEF = [[-1.8, -34.4], [5.2, -37.8]];  // over the parts at x -1.35..4.74, y -34.87..-37.26 (GERBER), + ~0.45
 FAR_RELIEF_DEPTH = 1.5;   // ESTIMATE: the tallest looks like an SC-70-6 (1.0 mm, DATASHEET)
 
-/* [Lanyard tab: a placeholder, to be designed] */
+/* [Lanyard end] */
+// STYLE picks the far end's outline; HOLE picks the hole in it. The sketches in docs/lanyard/ show each.
+//   STYLE "chamfer"  the original's: a chamfered tab (TAB_LEN, TAB_CHAMFER)
+//   STYLE "plinth"   the board's outline carried on past its far end by TAB_LEN, its corners the board's 5.8 mm
+//   STYLE "tongue"   a centred tongue TONGUE_W wide, its corners 5.8 mm (fully round when TONGUE_W is 11.6),
+//                    joined to the board's end by FILLET_R
+//   STYLE "lug"      one far corner drawn out into an eyelet, centred LUG_AT, radius LUG_R (set TAB_LEN to its reach)
+//   HOLE "slot"      a stadium SLOT[0] long, SLOT[1] wide, its centre SLOT_Y past the board's edge
+//   HOLE "follow"    the outline offset in by WALL, stopped HOLE_GAP short of the board's edge: an even wall
+//   HOLE "round"     a round hole HOLE_D across, centred on the end's own arc (the tongue's or the lug's)
+//   HOLE "corners"   two round holes HOLE_D across, each centred on one of the plinth's corner arcs
 TAB = true;
-TAB_LEN = 6.5;        // past the board's far edge, ESTIMATE from photos of the original
+STYLE = "chamfer";
+HOLE = "slot";
+TAB_LEN = 6.5;        // past the board's far edge
 TAB_CHAMFER = 4.0;
+TONGUE_W = 11.6;
+FILLET_R = 2.0;       // concave rounds where the end meets the board
+LUG_AT = [9.0, -43.0];
+LUG_R = 3.6;
 SLOT = [10.0, 2.6];   // slot for a split ring or cord
 SLOT_Y = 3.2;         // slot centre past the board edge
+WALL = 2.5;           // ESTIMATE: a PETG wall that takes a split ring's pull
+HOLE_GAP = 1.2;       // between the board's edge and the hole, so the boards never overhang it
+HOLE_R = 1.0;         // rounds the hole's corners where it is stopped short of the board
+HOLE_D = 4.0;
 
 /* [Output] */
 PRINT_ORIENTATION = false;   // true: flip so the flat antenna-side face lies on the bed (no supports)
@@ -80,19 +100,42 @@ module board_outline() {
     rounded_rect(-BOARD_W / 2, -BOARD_L, BOARD_W / 2, 0, BOARD_R);
 }
 
-module tab_outline() {
+module end_shape() {   // the far end's outline, beyond and overlapping the board's end
     y = -BOARD_L;
-    hull() {
+    if (STYLE == "chamfer") hull() {
         translate([-BOARD_W / 2, y + BOARD_R]) square([BOARD_W, 0.01]);
         translate([-BOARD_W / 2 + TAB_CHAMFER, y - TAB_LEN]) square([BOARD_W - 2 * TAB_CHAMFER, 0.01]);
-        for (s = [-1, 1]) translate([s * (BOARD_W / 2 - 0.01) - (s > 0 ? 0 : 0), y - TAB_LEN + TAB_CHAMFER]) square([0.01, 0.01], center = true);
+        for (s = [-1, 1]) translate([s * (BOARD_W / 2 - 0.01), y - TAB_LEN + TAB_CHAMFER]) square([0.01, 0.01], center = true);
+    }
+    if (STYLE == "plinth") rounded_rect(-BOARD_W / 2, y - TAB_LEN, BOARD_W / 2, y + BOARD_R + 1, BOARD_R);
+    if (STYLE == "tongue") rounded_rect(-TONGUE_W / 2, y - TAB_LEN, TONGUE_W / 2, y + BOARD_R, min(BOARD_R, TONGUE_W / 2));
+    if (STYLE == "lug") hull() {   // the board's own corner arc, drawn out to the eyelet
+        translate(LUG_AT) circle(r = LUG_R);
+        translate([sign(LUG_AT[0]) * (BOARD_W / 2 - BOARD_R), y + BOARD_R]) circle(r = BOARD_R);
     }
 }
 
-module footprint() {
-    union() {
+module end_arc_centre() {   // where HOLE "round" goes: the centre of the end's own arc
+    y = -BOARD_L;
+    if (STYLE == "lug") translate(LUG_AT) children();
+    else translate([0, y - TAB_LEN + min(BOARD_R, TONGUE_W / 2)]) children();
+}
+
+module lanyard_hole() {
+    y = -BOARD_L;
+    if (HOLE == "slot") translate([0, y - SLOT_Y]) hull() for (s = [-1, 1]) translate([s * (SLOT[0] - SLOT[1]) / 2, 0]) circle(d = SLOT[1]);
+    if (HOLE == "follow") offset(r = HOLE_R) offset(delta = -HOLE_R) intersection() {
+        offset(delta = -WALL) end_shape();
+        translate([-BOARD_W, y - TAB_LEN - 1]) square([2 * BOARD_W, TAB_LEN + 1 - HOLE_GAP]);
+    }
+    if (HOLE == "round") end_arc_centre() circle(d = HOLE_D);
+    if (HOLE == "corners") for (s = [-1, 1]) translate([s * (BOARD_W / 2 - BOARD_R), y - TAB_LEN + BOARD_R]) circle(d = HOLE_D);
+}
+
+module footprint() {   // FILLET_R rounds the concave corners where the end meets the board
+    offset(r = -FILLET_R) offset(delta = FILLET_R) union() {
         board_outline();
-        if (TAB) tab_outline();
+        if (TAB) end_shape();
     }
 }
 
@@ -102,7 +145,7 @@ module through_cuts() {
     translate([USB_X - USB_W / 2 - USB_CLEAR, -USB_NOTCH_DEPTH]) square([USB_W + 2 * USB_CLEAR, USB_NOTCH_DEPTH + 1]);
     for (p = POSTS) translate(p) circle(d = POST_HOLE_D);
     for (b = BUTTONS) translate(b) circle(d = STEM_HOLE_D);
-    if (TAB) translate([0, -BOARD_L - SLOT_Y]) hull() for (s = [-1, 1]) translate([s * (SLOT[0] - SLOT[1]) / 2, 0]) circle(d = SLOT[1]);
+    if (TAB) lanyard_hole();
 }
 
 // Reliefs cut up from the main-board face (z = 0), each over components on the main board's inner face.
