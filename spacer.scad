@@ -69,6 +69,8 @@ FAR_RELIEF_DEPTH = 1.5;   // ESTIMATE: the tallest looks like an SC-70-6 (1.0 mm
 //   STYLE "tongue"   a centred tongue TONGUE_W wide, its corners 5.8 mm (fully round when TONGUE_W is 11.6),
 //                    joined to the board's end by FILLET_R
 //   STYLE "lug"      one far corner drawn out into an eyelet, centred LUG_AT, radius LUG_R (set TAB_LEN to its reach)
+//   STYLE "hull"     the board's two far corner arcs and an end arc END_R on the centre line, joined by their
+//                    common tangents: the outline runs on from the board's corners with no step or kink
 //   HOLE "slot"      a stadium SLOT[0] long, SLOT[1] wide, its centre SLOT_Y past the board's edge
 //   HOLE "follow"    the outline offset in by WALL, stopped HOLE_GAP short of the board's edge: an even wall
 //   HOLE "round"     a round hole HOLE_D across, centred on the end's own arc (the tongue's or the lug's)
@@ -82,6 +84,7 @@ TONGUE_W = 11.6;
 FILLET_R = 2.0;       // concave rounds where the end meets the board
 LUG_AT = [9.0, -43.0];
 LUG_R = 3.6;
+END_R = 4.0;          // STYLE "hull": the end arc's radius (its centre is TAB_LEN - END_R past the board's edge)
 SLOT = [10.0, 2.6];   // slot for a split ring or cord
 SLOT_Y = 3.2;         // slot centre past the board edge
 WALL = 2.5;           // ESTIMATE: a PETG wall that takes a split ring's pull
@@ -107,6 +110,10 @@ module end_shape() {   // the far end's outline, beyond and overlapping the boar
         translate([-BOARD_W / 2 + TAB_CHAMFER, y - TAB_LEN]) square([BOARD_W - 2 * TAB_CHAMFER, 0.01]);
         for (s = [-1, 1]) translate([s * (BOARD_W / 2 - 0.01), y - TAB_LEN + TAB_CHAMFER]) square([0.01, 0.01], center = true);
     }
+    if (STYLE == "hull") hull() {
+        for (sx = [-1, 1]) translate([sx * (BOARD_W / 2 - BOARD_R), y + BOARD_R]) circle(r = BOARD_R);
+        translate([0, y - TAB_LEN + END_R]) circle(r = END_R);
+    }
     if (STYLE == "plinth") rounded_rect(-BOARD_W / 2, y - TAB_LEN, BOARD_W / 2, y + BOARD_R + 1, BOARD_R);
     if (STYLE == "tongue") rounded_rect(-TONGUE_W / 2, y - TAB_LEN, TONGUE_W / 2, y + BOARD_R, min(BOARD_R, TONGUE_W / 2));
     if (STYLE == "lug") hull() {   // the board's own corner arc, drawn out to the eyelet
@@ -118,7 +125,7 @@ module end_shape() {   // the far end's outline, beyond and overlapping the boar
 module end_arc_centre() {   // where HOLE "round" goes: the centre of the end's own arc
     y = -BOARD_L;
     if (STYLE == "lug") translate(LUG_AT) children();
-    else translate([0, y - TAB_LEN + min(BOARD_R, TONGUE_W / 2)]) children();
+    else translate([0, y - TAB_LEN + (STYLE == "hull" ? END_R : min(BOARD_R, TONGUE_W / 2))]) children();
 }
 
 module lanyard_hole() {
