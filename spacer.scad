@@ -191,11 +191,15 @@ module reliefs() {
 // The part's outline beyond the board's, clear of it. Where the round end meets the board's sides the raised part
 // narrows to nothing; it stops where it is LIP_MIN + EDGE_R wide, so the outer edge's round (EDGE_R) still leaves
 // LIP_MIN of flat on top and no feathered edge.
+// The hole is punched after the thin parts are cleaned away: cleaned with the hole already in it, the 1.0 mm strip
+// between the hole and the board's edge was taken for a sliver, leaving a keyhole slot from the hole to the seam.
 module lip_region() {
     w = LIP_MIN + (EDGE_R > 0 ? EDGE_R : 0);
-    offset(r = w / 2) offset(r = -w / 2) difference() {
-        footprint();
-        offset(r = LIP_CLEAR) board_outline();
+    difference() {
+        offset(r = w / 2) offset(r = -w / 2) difference() {
+            footprint();
+            offset(r = LIP_CLEAR) board_outline();
+        }
         through_cuts();
     }
 }

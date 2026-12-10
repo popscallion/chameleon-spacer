@@ -15,7 +15,8 @@ echoes:
   roof         every relief leaves 0.8 mm or more of material above it
   outline      the part stays within the board's outline (grown 0.05 mm) but for the lanyard tab
   lip          where the end is thickened, its faces sit flush with both boards' outer faces, it stays 0.15 mm or
-               more off the boards' edges at both levels, and nothing of it is thinner than 0.8 mm
+               more off the boards' edges at both levels, nothing of it is thinner than 0.8 mm, and material rings the
+               lanyard hole at both levels (no slot from the hole to the seam)
 
 Run:   uv run --python 3.12 --with shapely==2.1.2 python tools/check.py [-D NAME=VALUE ...]
 Self-test (plants faults and expects each to fail):  ... python tools/check.py --selftest
@@ -158,10 +159,13 @@ def rows(defines):
         w = MIN_PRINT_WALL - 0.02
         sliver = max(s[k].difference(s[k].buffer(-w / 2).buffer(w / 2)).area for k in ("lip_above", "lip_below"))
         area = min(s[k].area for k in ("lip_above", "lip_below"))
-        row("lip", flush and edge >= LIP_EDGE_CLEAR - 1e-6 and sliver < 0.01 and area > 1.0,
+        # the lanyard hole must be ringed by material at both levels (a keyhole slot to the seam leaves it open)
+        ringed = min(sum(1 for g in getattr(s[k], "geoms", [s[k]]) for r in g.interiors if Polygon(r).centroid.y < -p["BOARD_L"])
+                     for k in ("lip_above", "lip_below"))
+        row("lip", flush and edge >= LIP_EDGE_CLEAR - 1e-6 and sliver < 0.01 and area > 1.0 and ringed >= 1,
             f"raised {p['LIP_ABOVE']} above and {p['LIP_BELOW']} below for {p['BOARD_T']} mm boards"
             f" ({'flush' if flush else 'NOT flush'}); {edge:.2f} mm off the boards' edges (need {LIP_EDGE_CLEAR});"
-            f" slivers {sliver:.3f} mm2; {area:.1f} mm2 in section")
+            f" slivers {sliver:.3f} mm2; {area:.1f} mm2 in section; hole ringed by material: {'yes' if ringed else 'NO'}")
     return out
 
 
@@ -184,6 +188,7 @@ PLANTED = [
     ("LIP_CLEAR=0", "lip"),                 # the raised end touches the boards' edges
     ("LIP_ABOVE=0.6", "lip"),               # the raised end stops short of the antenna board's face
     ("LIP_MIN=0.01", "lip"),                # slivers left where the round end meets the board's sides
+    ("HOLE_GAP=0.3", "lip"),                # the hole breaks into the seam: no ring of material round it
 ]
 
 
