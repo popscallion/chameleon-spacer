@@ -17,7 +17,8 @@ echoes:
                every edge is shared by exactly two faces, and no face collapses
   outline      the part stays within the board's outline (grown 0.05 mm) but for the lanyard tab
   lip          where the end is thickened, its faces sit flush with both boards' outer faces, it stays 0.15 mm or
-               more off the boards' edges at both levels, nothing of it is thinner than 0.8 mm, and material rings the
+               more off the boards' edges at both levels, nothing stands over 0.3 mm proud where the end is narrower
+               than 0.8 mm in plan, and material rings the
                lanyard hole at both levels (no slot from the hole to the seam)
 
 Run:   uv run --python 3.12 --with shapely==2.1.2 python tools/check.py [-D NAME=VALUE ...]
@@ -51,6 +52,7 @@ OUTLINE_GROW = 0.05
 SCREW_D = 1.4
 LIP_EDGE_CLEAR = 0.15  # mm: the raised end must not touch a board's edge (its design value is LIP_CLEAR, 0.2)
 MIN_PRINT_WALL = 0.8   # mm: two 0.4 mm lines; judged here, not taken from the part's own LIP_MIN
+RAISED_LOW = 0.3       # mm: a raised part lower than this (1.5 layers) over thin ground is a bump, not a wall
 
 
 def openscad(defines, out, slice_):
@@ -85,7 +87,8 @@ def build(defines):
         log = openscad(defines, td / "solid.stl", 0)
         mesh_edges = edge_use(td / "solid.stl")
         slices = {}
-        for n, name in [(1, "bottom"), (2, "mid"), (3, "top"), (4, "lip_above"), (5, "lip_below")]:
+        for n, name in [(1, "bottom"), (2, "mid"), (3, "top"), (4, "lip_above"), (5, "lip_below"),
+                        (6, "low_above"), (7, "low_below")]:
             openscad(defines, td / f"{name}.svg", n)
             slices[name] = svg_polygons(td / f"{name}.svg")
     m = re.search(r'ECHO: "CHECK ([^"]+)"', log)
@@ -180,8 +183,13 @@ def rows(defines):
                     p["BOARD_W"] / 2 - p["BOARD_R"], -p["BOARD_R"]).buffer(p["BOARD_R"], resolution=64)
         flush = abs(p["LIP_ABOVE"] - p["BOARD_T"]) < 1e-6 and abs(p["LIP_BELOW"] - p["BOARD_T"]) < 1e-6
         edge = min(s[k].distance(board) if not s[k].intersects(board) else 0.0 for k in ("lip_above", "lip_below"))
+        # Thin raised material: where the end, seen from above, is narrower than a printable wall, nothing may stand
+        # more than RAISED_LOW proud of the band between the boards. (Judging each slice's own thinness flagged the
+        # fade's slope, which a slice always crosses in a thin line, though no wall there is thin.)
         w = MIN_PRINT_WALL - 0.02
-        sliver = max(s[k].difference(s[k].buffer(-w / 2).buffer(w / 2)).area for k in ("lip_above", "lip_below"))
+        plan = s["mid"].difference(board.buffer(p["LIP_CLEAR"] - 0.01))
+        narrow = plan.difference(plan.buffer(-w / 2).buffer(w / 2))
+        sliver = max(s[k].intersection(narrow).area for k in ("low_above", "low_below"))
         area = min(s[k].area for k in ("lip_above", "lip_below"))
         # the lanyard hole must be ringed by material at both levels (a keyhole slot to the seam leaves it open)
         ringed = min(sum(1 for g in getattr(s[k], "geoms", [s[k]]) for r in g.interiors if Polygon(r).centroid.y < -p["BOARD_L"])
@@ -189,7 +197,7 @@ def rows(defines):
         row("lip", flush and edge >= LIP_EDGE_CLEAR - 1e-6 and sliver < 0.01 and area > 1.0 and ringed >= 1,
             f"raised {p['LIP_ABOVE']} above and {p['LIP_BELOW']} below for {p['BOARD_T']} mm boards"
             f" ({'flush' if flush else 'NOT flush'}); {edge:.2f} mm off the boards' edges (need {LIP_EDGE_CLEAR});"
-            f" slivers {sliver:.3f} mm2; {area:.1f} mm2 in section; hole ringed by material: {'yes' if ringed else 'NO'}")
+            f" raised over thin ground {sliver:.3f} mm2; {area:.1f} mm2 in section; hole ringed by material: {'yes' if ringed else 'NO'}")
     return out
 
 
@@ -211,7 +219,8 @@ PLANTED = [
     ("BOARD_W=25.5", "outline"),            # a wall outside the board's edge
     ("LIP_CLEAR=0", "lip"),                 # the raised end touches the boards' edges
     ("LIP_ABOVE=0.6", "lip"),               # the raised end stops short of the antenna board's face
-    ("LIP_MIN=0.01", "lip"),                # slivers left where the round end meets the board's sides
+    (['BLEND="square"', "LIP_MIN=0.01"], "lip"),             # square tips kept at full height to nothing
+    (['BLEND="none"', "EDGE_R=0", "LIP_MIN=0.01"], "lip"),    # no round, and the square stop as thin as it comes
     ("HOLE_GAP=0.3", "lip"),                # the hole breaks into the seam: no ring of material round it
     ("CHAMFER_INSET=0", "mesh"),            # two cuts that meet in one circle: edges shared by four faces
 ]
@@ -221,10 +230,11 @@ def selftest():
     failures = 0
     plants = PLANTED
     for define, expect in plants:
-        rs = {n: ok for n, ok, _ in run([define], quiet=True)}
+        defines = define if isinstance(define, list) else [define]
+        rs = {n: ok for n, ok, _ in run(defines, quiet=True)}
         caught = not rs[expect]
         failures += not caught
-        print(f"  {'caught' if caught else 'MISSED'}  -D {define:24s} expected '{expect}' to fail")
+        print(f"  {'caught' if caught else 'MISSED'}  -D {' -D '.join(defines):24s} expected '{expect}' to fail")
     print(f"self-test: {len(plants) - failures}/{len(plants)} planted faults caught")
     return failures == 0
 

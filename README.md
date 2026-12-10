@@ -46,11 +46,13 @@ Past the boards' far edge the spacer ends in a full-width round end with a 2.5 m
 clear of the boards. Its outline runs on from the boards' own corner arcs with no step: the two corner arcs and the
 end arc are joined by their common tangents. Beyond the boards' outline the end is as thick as the whole stack,
 5.1 mm, so its faces sit flush with the outer faces of both boards (the main board's domed front overlay stands proud
-of it). It stays 0.2 mm off the boards' edges, so they drop into it, and where the round end meets the boards' sides,
-the raised part stops where it is 1.8 mm wide, so the edge round below still leaves 0.8 mm of flat on top. The end's
-outer edge is rounded 1.0 mm top and bottom (the round spans exactly the part that stands above and below the spacer),
-and the hole's mouths are chamfered 0.5 mm at 45 degrees. The hole's ligament (from the hole to the end) is 3.3 mm,
-through the full 5.1 mm. Arcs are drawn at 1 degree or 0.1 mm per facet, whichever is finer.
+of it), and it stays 0.2 mm off the boards' edges, so they drop into it. Its outer edge is a full round (2.55 mm, half
+the stack). Toward each of the boards' sides the end fades: over the last 60 degrees of its arc its height and its
+round ease smoothly down to the spacer's own thickness, so it runs into the band between the boards with no flat end
+faces. The end is drawn as a sweep around its arc's centre whose cross-section changes along the arc
+(`end_sweep` in `spacer.scad`). The hole's mouths are chamfered 0.5 mm at 45 degrees, cut after the end is shaped,
+with a bridge of material between the hole and the seam. The hole's ligament (from the hole to the end) is 3.3 mm.
+Arcs are drawn at 1 degree or 0.1 mm per facet, whichever is finer.
 
 `docs/lanyard/` keeps the sketches the end was chosen from, and `edge-rounds.png` the edge radii compared.
 
@@ -59,8 +61,9 @@ through the full 5.1 mm. Arcs are drawn at 1 degree or 0.1 mm per facet, whichev
 ## Printing it
 
 `out/spacer-print.stl` lies with the far end's top face on the bed. The face under the antenna board then sits
-1.0 mm above the bed and needs supports (organic supports with an interface layer suit it); the reliefs face up and
-need none. Sand that face flat after removing the supports: the antenna board seats on it. PETG or stiffer; fine
+1.0 mm above the bed and needs supports (organic supports with an interface layer suit it), and so does the lower
+half of the end's full round; the reliefs face up and need none. The round end prints best by a process that needs no
+supports (resin, or powder-bed nylon) or milled. Sand that face flat after removing the supports: the antenna board seats on it. PETG or stiffer; fine
 layers (0.12 mm) suit the 1.1 mm roofs over the switches. Every corner inside is 0.6 mm round or more. Milled from a
 plastic sheet it takes two setups, one for each face. Keep it non-metallic: a metal frame sits between the two coils
 and needs ferrite shielding on the high-frequency side.
@@ -70,7 +73,7 @@ and needs ferrite shielding on the high-frequency side.
 ```sh
 make            # out/spacer.stl, out/spacer-print.stl, docs/clearance-map.png
 make check      # the spacer against the boards; non-zero exit on any failure
-make selftest   # plants twelve faults and expects the check to catch each
+make selftest   # plants thirteen faults and expects the check to catch each
 make keepouts   # re-read board/keepouts.json from the Gerbers
 ```
 
@@ -87,7 +90,7 @@ Needs [OpenSCAD](https://openscad.org) (2026 snapshots or 2021.01), [uv](https:/
 | screw | the screw's tip stays inside the main board, with 2.5 mm or more of thread engaged |
 | roof | every relief leaves 0.8 mm or more above it |
 | outline | the part stays within the board outline but for the far end |
-| lip | the thickened end is flush with both boards' outer faces, 0.15 mm or more off their edges, nowhere thinner than 0.8 mm, and the lanyard hole is ringed by material |
+| lip | the thickened end is flush with both boards' outer faces, 0.15 mm or more off their edges, stands no more than 0.3 mm proud where it is narrower than 0.8 mm in plan, and rings the lanyard hole with material |
 | mesh | the exported mesh is closed and clean once vertices within 10 µm are merged, as a slicer does |
 
 ## Where the numbers come from

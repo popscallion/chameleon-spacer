@@ -109,8 +109,8 @@ LIP_ABOVE = 1.0;      // = the antenna board's thickness (CALIPER)
 LIP_BELOW = 1.0;      // = the main board's thickness (taken as the antenna board's: not measurable through its overlay)
 LIP_CLEAR = 0.2;      // a side, ESTIMATE for a print
 LIP_MIN = 0.8;        // a printable wall (two 0.4 mm lines)
-EDGE_R = 1.0;         // rounds the end's outer edge, top and bottom (at 1.0 the round spans the raised part exactly)
-BLEND = "none";       // how the end's round meets the boards' square sides, for STYLE "hull" (the end arc a circle):
+EDGE_R = 2.55;        // rounds the end's outer edge, top and bottom: half the stack's 5.1 mm, a full round
+BLEND = "fade";       // how the end's round meets the boards' square sides, for STYLE "hull" (the end arc a circle):
                       //   "none"    the round is EDGE_R all along, and the raised part stops square at its tips
                       //   "fade"    toward each side the raised part's height eases to nothing and the round with it,
                       //             so the end runs down into the spacer's band between the boards
@@ -314,11 +314,12 @@ echo(str("CHECK GAP=", GAP, " USB_H=", USB_H, " POST_H=", POST_H, " BOARD_T=", B
 
 // SLICE selects a 2D section for the check: 0 = the solid; 1 = the main-board face; 2 = mid-height; 3 = the antenna
 // face; 4 = halfway up the end's raised part, beside the antenna board; 5 = halfway down it, beside the main board.
+// 6 and 7 = 0.3 mm above and below the boards' inner faces, beside them (where the end's raised part starts).
 SLICE = 0;
 if (SLICE == 0) {
     // print orientation: the end's top face on the bed; the antenna-side face then needs supports LIP_ABOVE high
     if (PRINT_ORIENTATION) translate([0, 0, GAP + (TAB && LIP ? LIP_ABOVE : 0)]) mirror([0, 0, 1]) spacer(); else spacer();
 } else if (SLICE > 0) {   // a negative SLICE draws nothing (for files that include this one)
-    z = SLICE == 1 ? 0.05 : SLICE == 2 ? GAP / 2 : SLICE == 3 ? GAP - 0.05 : SLICE == 4 ? GAP + LIP_ABOVE / 2 : -LIP_BELOW / 2;
+    z = SLICE == 1 ? 0.05 : SLICE == 2 ? GAP / 2 : SLICE == 3 ? GAP - 0.05 : SLICE == 4 ? GAP + LIP_ABOVE / 2 : SLICE == 5 ? -LIP_BELOW / 2 : SLICE == 6 ? GAP + 0.3 : -0.3;
     projection(cut = true) translate([0, 0, -z]) spacer();
 }
