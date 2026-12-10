@@ -60,13 +60,16 @@ Arcs are drawn at 1 degree or 0.1 mm per facet, whichever is finer.
 
 ## Printing it
 
-`out/spacer-print.stl` lies with the far end's top face on the bed. The face under the antenna board then sits
-1.0 mm above the bed and needs supports (organic supports with an interface layer suit it), and so does the lower
-half of the end's full round; the reliefs face up and need none. The round end prints best by a process that needs no
-supports (resin, or powder-bed nylon) or milled. Sand that face flat after removing the supports: the antenna board seats on it. PETG or stiffer; fine
-layers (0.12 mm) suit the 1.1 mm roofs over the switches. Every corner inside is 0.6 mm round or more. Milled from a
-plastic sheet it takes two setups, one for each face. Keep it non-metallic: a metal frame sits between the two coils
-and needs ferrite shielding on the high-frequency side.
+`out/spacer-print.stl` lies with the far end's top face on the bed. The face under the antenna board then sits 1.0 mm
+above the bed and needs supports (organic supports with an interface layer suit it), and so does the lower half of the
+end's full round; the reliefs face up and need none. The round end prints best by a process that needs no supports
+(resin, or powder-bed nylon) or milled. Sand that face flat after removing the supports: the antenna board seats on
+it. PETG or stiffer; fine layers (0.12 mm) suit the 1.1 mm roofs over the switches. The window's corners are 0.6 mm
+round, and no wall is thinner than 0.8 mm. Where the reliefs come closer than that to a hole or to each other, the two
+are made one: each post hole at the USB-C end opens into its switch's relief, each switch's relief into the USB-C
+notch, and the pad relief beside each ear into the post hole. A wall there could not be thickened without the part
+landing on a pad. Milled from a plastic sheet it takes two setups, one for each face. Keep it non-metallic: a metal
+frame sits between the two coils and needs ferrite shielding on the high-frequency side.
 
 ## Files to print or order
 
@@ -85,7 +88,7 @@ A smooth (B-rep) STEP would need the part drawn in a B-rep CAD kernel; OpenSCAD 
 make            # out/spacer.stl, out/spacer-print.stl, out/spacer.3mf, docs/clearance-map.png
 make step       # out/spacer.step (faceted, about 50 MB) and out/spacer.step.zip
 make check      # the spacer against the boards; non-zero exit on any failure
-make selftest   # plants thirteen faults and expects the check to catch each
+make selftest   # plants fourteen faults and expects the check to catch each
 make keepouts   # re-read board/keepouts.json from the Gerbers
 ```
 
@@ -103,6 +106,7 @@ Needs [OpenSCAD](https://openscad.org) (2026 snapshots or 2021.01), [uv](https:/
 | roof | every relief leaves 0.8 mm or more above it |
 | outline | the part stays within the board outline but for the far end |
 | lip | the thickened end is flush with both boards' outer faces, 0.15 mm or more off their edges, stands no more than 0.3 mm proud where it is narrower than 0.8 mm in plan, and rings the lanyard hole with material |
+| wall | between the boards, no wall is narrower than 0.8 mm (two 0.4 mm lines) over more than 0.8 mm of its length, at the main-board face, mid-height and the antenna face |
 | mesh | the exported mesh is closed and clean once vertices within 10 µm are merged, as a slicer does |
 
 ## Where the numbers come from

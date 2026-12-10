@@ -67,6 +67,16 @@ WINDOW_R = 0.6;       // inner corner radius: printable, and a 1.2 mm end mill c
 FAR_RELIEF = [[-1.8, -34.4], [5.2, -37.8]];  // over the parts at x -1.35..4.74, y -34.87..-37.26 (GERBER), + ~0.45
 FAR_RELIEF_DEPTH = 1.5;   // ESTIMATE: the tallest looks like an SC-70-6 (1.0 mm, DATASHEET)
 
+/* [Walls] */
+// Drawn on their own, the cuts above leave walls between them too thin to print (under 0.8 mm, two 0.4 mm lines), and
+// no wall there can be thickened without the part landing on a pad. So where they come that close, the two cuts are
+// made one (relief_plan, below):
+//   each near post's hole opens into its switch's relief, over the relief's depth (0.15 mm of wall between them)
+//   each switch's relief opens into the USB-C notch and the relief behind it (0.4 to 0.7 mm between them)
+//   the pad relief beside each ear opens into the post's hole (they crossed, leaving two knife-edged corners)
+// The posts are then held by their holes' upper part and the full ring above the reliefs; the boards sit as before.
+OPEN_THIN_WALLS = true;
+
 /* [Lanyard end] */
 // STYLE picks the far end's outline; HOLE picks the hole in it. The sketches in docs/lanyard/ show each.
 //   STYLE "chamfer"  the original's: a chamfered tab (TAB_LEN, TAB_CHAMFER)
@@ -194,19 +204,53 @@ module through_cuts() {
     if (TAB) lanyard_hole();
 }
 
-// Reliefs cut up from the main-board face (z = 0), each over components on the main board's inner face.
-module reliefs() {
-    for (b = BUTTONS) translate([b[0] - SWITCH_POCKET[0] / 2, b[1] - SWITCH_POCKET[1] / 2, -1])
-        cube([SWITCH_POCKET[0], SWITCH_POCKET[1], SWITCH_POCKET_DEPTH + 1]);
-    // 0.2 mm a side narrower than the notch, so the two cuts' sides never lie in one plane (that left zero-area faces)
-    translate([USB_X - USB_W / 2 - USB_CLEAR + 0.2, BRIDGE_RELIEF_TO, -1])
-        cube([USB_W + 2 * USB_CLEAR - 0.4, -USB_NOTCH_DEPTH - BRIDGE_RELIEF_TO + BRIDGE_OVERLAP, BRIDGE_RELIEF_DEPTH + 1]);
-    for (s = [-1, 1]) {
+// Reliefs cut up from the main-board face (z = 0), each over components on the main board's inner face: in plan, those
+// deeper than z.
+module relief_plan(z) {
+    if (SWITCH_POCKET_DEPTH > z) for (b = BUTTONS) translate([b[0] - SWITCH_POCKET[0] / 2, b[1] - SWITCH_POCKET[1] / 2])
+        square(SWITCH_POCKET);
+    // 0.2 mm a side narrower than the notch (drawn so when the cuts were solids, whose sides must not share a plane)
+    if (BRIDGE_RELIEF_DEPTH > z) translate([USB_X - USB_W / 2 - USB_CLEAR + 0.2, BRIDGE_RELIEF_TO])
+        square([USB_W + 2 * USB_CLEAR - 0.4, -USB_NOTCH_DEPTH - BRIDGE_RELIEF_TO + BRIDGE_OVERLAP]);
+    if (FRONT_PADS_DEPTH > z) for (s = [-1, 1]) {
         a = FRONT_PADS_POCKET[0]; b = FRONT_PADS_POCKET[1];
-        translate([s > 0 ? a[0] : -b[0], b[1], -1]) cube([b[0] - a[0], a[1] - b[1], FRONT_PADS_DEPTH + 1]);
+        translate([s > 0 ? a[0] : -b[0], b[1]]) square([b[0] - a[0], a[1] - b[1]]);
     }
     a = FAR_RELIEF[0]; b = FAR_RELIEF[1];
-    translate([a[0], b[1], -1]) cube([b[0] - a[0], a[1] - b[1], FAR_RELIEF_DEPTH + 1]);
+    if (FAR_RELIEF_DEPTH > z) translate([a[0], b[1]]) square([b[0] - a[0], a[1] - b[1]]);
+    if (OPEN_THIN_WALLS) for (i = [0, 1]) {   // POSTS[i] and BUTTONS[i]: the post and the switch on one side, USB-C end
+        p = POSTS[i]; bt = BUTTONS[i]; s = sign(p[0]); r = POST_HOLE_D / 2;
+        // The hulls are made of the post hole's own circle, so their sides leave it at its own vertices.
+        if (SWITCH_POCKET_DEPTH > z) hull() { translate(p) circle(d = POST_HOLE_D); translate([p[0], bt[1]]) circle(d = POST_HOLE_D); }
+        // From the bridge relief's edge (0.5 mm into it) to the switch's centre; to the notch's depth over the switch's
+        // depth, where the notch is a through-cut, and over the bridge relief's depth past it.
+        x_in = USB_X + s * (USB_W / 2 + USB_CLEAR - 0.2 - 0.5);
+        top = bt[1] + SWITCH_POCKET[1] / 2;
+        if (SWITCH_POCKET_DEPTH > z) translate([min(x_in, bt[0]), -USB_NOTCH_DEPTH]) square([abs(bt[0] - x_in), top + USB_NOTCH_DEPTH]);
+        if (min(SWITCH_POCKET_DEPTH, BRIDGE_RELIEF_DEPTH) > z) translate([min(x_in, bt[0]), BRIDGE_RELIEF_TO])
+            square([abs(bt[0] - x_in), -USB_NOTCH_DEPTH - BRIDGE_RELIEF_TO]);
+        // The pad relief's part over the hole, and the hole: their hull runs tangent into the hole, with no corners.
+        f0 = FRONT_PADS_POCKET[0]; f1 = FRONT_PADS_POCKET[1];
+        if (FRONT_PADS_DEPTH > z) hull() {
+            translate(p) circle(d = POST_HOLE_D);
+            x0 = max(f0[0], abs(p[0]) - r);
+            translate([s > 0 ? x0 : -f1[0], f1[1]]) square([f1[0] - x0, f0[1] - f1[1]]);
+        }
+    }
+}
+
+// The heights at which the band's plan changes: its faces and each relief's depth, in order.
+function sorted(v) = len(v) < 2 ? v : let(p = v[0], rest = [for (i = [1 : len(v) - 1]) v[i]])
+    concat(sorted([for (x = rest) if (x < p) x]), [p], sorted([for (x = rest) if (x > p) x]));
+LEVELS = sorted(concat([0, GAP], [for (d = [SWITCH_POCKET_DEPTH, BRIDGE_RELIEF_DEPTH, FRONT_PADS_DEPTH, FAR_RELIEF_DEPTH])
+                                  if (d > 0 && d < GAP) d]));
+
+// The part between the boards, built up in layers, one for each stretch of height over which the reliefs do not change.
+// Each layer is cut in plan, where cuts that share an edge or a circle's vertices join exactly; as solids, cuts whose
+// faces met left a mesh with faces shared by four.
+module band() {
+    for (i = [0 : len(LEVELS) - 2]) translate([0, 0, LEVELS[i]]) linear_extrude(LEVELS[i + 1] - LEVELS[i])
+        difference() { footprint_for_end(); through_cuts(); relief_plan(LEVELS[i]); }
 }
 
 // The part's outline beyond the board's, clear of it. Where the round end meets the board's sides the raised part
@@ -282,10 +326,7 @@ module hole_chamfers() {
 module spacer() {
     difference() {
         union() {
-            difference() {
-                linear_extrude(GAP) difference() { footprint_for_end(); through_cuts(); }
-                reliefs();
-            }
+            band();
             if (TAB && LIP) translate([0, 0, -LIP_BELOW]) linear_extrude(LIP_BELOW + GAP + LIP_ABOVE) lip_region();
         }
         hole_chamfers();

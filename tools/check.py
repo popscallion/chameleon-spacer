@@ -13,6 +13,9 @@ echoes:
   screw        the screw's tip stays inside the main board (not through its outer face), with 2.5 mm or more of thread
                in the post
   roof         every relief leaves 0.8 mm or more of material above it
+  wall         between the boards, no wall in plan is narrower than 0.8 mm (two 0.4 mm lines) over more than 0.8 mm of
+               its length: at the main-board face, mid-height and the antenna face. A corner is not a wall: what it
+               loses to the same test is shorter than that unless it is sharper than about 50 degrees
   mesh         the exported mesh is closed and clean once vertices within 10 um are merged (as a slicer does):
                every edge is shared by exactly two faces, and no face collapses
   outline      the part stays within the board's outline (grown 0.05 mm) but for the lanyard tab
@@ -26,11 +29,13 @@ Self-test (plants faults and expects each to fail):  ... python tools/check.py -
 """
 
 import json
+import math
 import pathlib
 import re
 import subprocess
 import sys
 import tempfile
+import warnings
 
 from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
@@ -171,6 +176,22 @@ def rows(defines):
     row("roof", not thin, f"reliefs {', '.join(f'{k}={v}' for k, v in depths.items())}; thinnest roof "
         f"{min(p['GAP'] - v for v in depths.values()):.2f} mm (need {MIN_ROOF})" + (f"; too thin: {thin}" if thin else ""))
 
+    # wall: what an opening by a printable wall takes away, in pieces; a piece longer than the wall is wide is a thin wall
+    w = MIN_PRINT_WALL - 0.02
+    thin_walls = []
+    for k in ("bottom", "mid", "top"):
+        lost = s[k].difference(s[k].buffer(-w / 2).buffer(w / 2))
+        for g in getattr(lost, "geoms", [lost]):
+            if g.area < 1e-3:
+                continue
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                xs, ys = g.minimum_rotated_rectangle.exterior.coords.xy
+            length = max(math.dist((xs[i], ys[i]), (xs[i + 1], ys[i + 1])) for i in range(len(xs) - 1))
+            if length > MIN_PRINT_WALL:
+                thin_walls.append(f"{k} ({g.centroid.x:.1f}, {g.centroid.y:.1f}) {length:.1f} mm long")
+    row("wall", not thin_walls, f"{len(thin_walls)} walls under {MIN_PRINT_WALL} mm" + (f": {'; '.join(thin_walls[:6])}" if thin_walls else ""))
+
     row("mesh", p["_bad_edges"] == 0, f"{int(p['_bad_edges'])} edges not shared by exactly two faces")
 
     o = KEEP["outline_main"]
@@ -223,6 +244,7 @@ PLANTED = [
     (['BLEND="none"', "EDGE_R=0", "LIP_MIN=0.01"], "lip"),    # no round, and the square stop as thin as it comes
     ("HOLE_GAP=0.3", "lip"),                # the hole breaks into the seam: no ring of material round it
     ("CHAMFER_INSET=0", "mesh"),            # two cuts that meet in one circle: edges shared by four faces
+    ("OPEN_THIN_WALLS=false", "wall"),      # the cuts as first drawn: 0.15 mm between a post's hole and its switch's relief
 ]
 
 
