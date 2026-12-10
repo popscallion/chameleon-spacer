@@ -7,7 +7,7 @@ module board_plate(z0) {
         for (p = POSTS) translate(p) circle(d = 1.8);
     }
 }
-color([0.2, 0.2, 0.22]) spacer();
+color([0.32, 0.34, 0.38]) spacer();
 board_plate(-BOARD_T);   // the main board (its domed overlay not drawn)
 board_plate(GAP);        // the antenna board
 for (p = POSTS) color([0.85, 0.7, 0.3]) translate([p[0], p[1], GAP + BOARD_T]) cylinder(d = 2.4, h = 0.5);

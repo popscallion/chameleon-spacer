@@ -47,10 +47,12 @@ clear of the boards. Its outline runs on from the boards' own corner arcs with n
 end arc are joined by their common tangents. Beyond the boards' outline the end is as thick as the whole stack,
 5.1 mm, so its faces sit flush with the outer faces of both boards (the main board's domed front overlay stands proud
 of it). It stays 0.2 mm off the boards' edges, so they drop into it, and where the round end meets the boards' sides,
-the raised part stops where it would be thinner than 0.8 mm. The hole's ligament (from the hole to the end) is 3.3 mm,
-through the full 5.1 mm.
+the raised part stops where it is 1.8 mm wide, so the edge round below still leaves 0.8 mm of flat on top. The end's
+outer edge is rounded 1.0 mm top and bottom (the round spans exactly the part that stands above and below the spacer),
+and the hole's mouths are chamfered 0.5 mm at 45 degrees. The hole's ligament (from the hole to the end) is 3.3 mm,
+through the full 5.1 mm. Arcs are drawn at 1 degree or 0.1 mm per facet, whichever is finer.
 
-`docs/lanyard/` keeps the sketches the end was chosen from.
+`docs/lanyard/` keeps the sketches the end was chosen from, and `edge-rounds.png` the edge radii compared.
 
 ![The chosen end, assembled and alone](docs/lanyard/chosen-end.png)
 

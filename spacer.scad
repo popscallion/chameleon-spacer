@@ -18,7 +18,10 @@
 // Build: openscad -o out/spacer.stl spacer.scad   (or `make`)
 // Check: uv run ... python tools/check.py          (or `make check`; see README)
 
-$fn = 64;
+// Facets: 1 degree, or 0.1 mm, whichever is finer. The 12.15 mm end arc gets 360 facets, each 0.0005 mm off the
+// true arc; at the 64 segments used before, each was 1.2 mm wide and showed in renders.
+$fa = 1;
+$fs = 0.1;
 
 /* [Stack] */
 GAP = 3.1;            // the spacer's thickness = the gap between the boards. Original 3.6 (CALIPER).
@@ -98,12 +101,14 @@ HOLE_D = 2.5;
 /* [Flush end] */
 // Past the board's outline the part is as thick as the whole stack, so its faces run flush with the boards' outer
 // faces (the main board's domed overlay stands proud of it). It stays LIP_CLEAR off the board's edge, and
-// slivers thinner than LIP_MIN, where the round end meets the board's sides, are left at the spacer's thickness.
+// where the round end meets the board's sides the raised part stops before it gets thin (lip_region, below).
 LIP = true;
 LIP_ABOVE = 1.0;      // = the antenna board's thickness (CALIPER)
 LIP_BELOW = 1.0;      // = the main board's thickness (taken as the antenna board's: not measurable through its overlay)
 LIP_CLEAR = 0.2;      // a side, ESTIMATE for a print
 LIP_MIN = 0.8;        // a printable wall (two 0.4 mm lines)
+EDGE_R = 1.0;         // rounds the end's outer edge, top and bottom (at 1.0 the round spans the raised part exactly)
+HOLE_CHAMFER = 0.5;   // 45-degree chamfer on both mouths of the lanyard hole
 
 /* [Output] */
 PRINT_ORIENTATION = false;   // true: flip so the flat antenna-side face lies on the bed (no supports)
@@ -183,20 +188,54 @@ module reliefs() {
     translate([a[0], b[1], -1]) cube([b[0] - a[0], a[1] - b[1], FAR_RELIEF_DEPTH + 1]);
 }
 
-module lip_region() {   // the part's outline beyond the board's, clear of it, without slivers
-    offset(r = LIP_MIN / 2) offset(r = -LIP_MIN / 2) difference() {
+// The part's outline beyond the board's, clear of it. Where the round end meets the board's sides the raised part
+// narrows to nothing; it stops where it is LIP_MIN + EDGE_R wide, so the outer edge's round (EDGE_R) still leaves
+// LIP_MIN of flat on top and no feathered edge.
+module lip_region() {
+    w = LIP_MIN + (EDGE_R > 0 ? EDGE_R : 0);
+    offset(r = w / 2) offset(r = -w / 2) difference() {
         footprint();
         offset(r = LIP_CLEAR) board_outline();
         through_cuts();
     }
 }
 
+// The whole stack's outline as a slab with its outer edges rounded EDGE_R, top and bottom. The footprint is convex
+// (the board's rounded rectangle and a hull that contains its far corners), so this Minkowski sum is exact and quick.
+module rounded_slab() {
+    z0 = -LIP_BELOW; h = LIP_BELOW + GAP + LIP_ABOVE;
+    minkowski() {
+        translate([0, 0, z0 + EDGE_R]) linear_extrude(max(0.01, h - 2 * EDGE_R)) offset(delta = -EDGE_R) footprint();
+        sphere(r = EDGE_R);
+    }
+}
+
+module hole_chamfers() {
+    if (HOLE == "centre" && HOLE_CHAMFER > 0) {
+        c = HOLE_CHAMFER; y = -BOARD_L - HOLE_GAP - HOLE_D / 2;
+        top = GAP + (LIP ? LIP_ABOVE : 0); bottom = LIP ? -LIP_BELOW : 0;
+        translate([0, y, top - c]) cylinder(h = c + 0.01, d1 = HOLE_D, d2 = HOLE_D + 2 * c + 0.02);
+        translate([0, y, bottom - 0.01]) cylinder(h = c + 0.01, d1 = HOLE_D + 2 * c + 0.02, d2 = HOLE_D);
+    }
+}
+
 module spacer() {
     difference() {
-        linear_extrude(GAP) difference() { footprint(); through_cuts(); }
-        reliefs();
+        union() {
+            difference() {
+                linear_extrude(GAP) difference() { footprint(); through_cuts(); }
+                reliefs();
+            }
+            if (TAB && LIP) translate([0, 0, -LIP_BELOW]) linear_extrude(LIP_BELOW + GAP + LIP_ABOVE) lip_region();
+        }
+        hole_chamfers();
+        // rounds only beyond the boards: between them the spacer's edge stays square under the boards' edges
+        if (TAB && LIP && EDGE_R > 0) difference() {
+            translate([0, 0, -LIP_BELOW - 1]) linear_extrude(LIP_BELOW + GAP + LIP_ABOVE + 2)
+                difference() { offset(delta = 1) footprint(); offset(r = LIP_CLEAR) board_outline(); }
+            rounded_slab();
+        }
     }
-    if (TAB && LIP) translate([0, 0, -LIP_BELOW]) linear_extrude(LIP_BELOW + GAP + LIP_ABOVE) lip_region();
 }
 
 // Numbers the check reads (tools/check.py); keep them in step with the parameters above.
@@ -206,7 +245,7 @@ echo(str("CHECK GAP=", GAP, " USB_H=", USB_H, " POST_H=", POST_H, " BOARD_T=", B
          " FRONT_PADS_DEPTH=", FRONT_PADS_DEPTH, " FAR_RELIEF_DEPTH=", FAR_RELIEF_DEPTH, " USB_X=", USB_X, " USB_W=", USB_W, " WINDOW_Y0=", WINDOW_Y0,
          " WINDOW_Y1=", WINDOW_Y1, " BOARD_W=", BOARD_W, " BOARD_L=", BOARD_L, " BOARD_R=", BOARD_R, " TAB_LEN=", (TAB ? TAB_LEN : 0),
          " LIP=", (TAB && LIP ? 1 : 0), " LIP_ABOVE=", LIP_ABOVE, " LIP_BELOW=", LIP_BELOW, " LIP_CLEAR=", LIP_CLEAR,
-         " LIP_MIN=", LIP_MIN));
+         " LIP_MIN=", LIP_MIN, " EDGE_R=", EDGE_R, " HOLE_CHAMFER=", HOLE_CHAMFER));
 
 // SLICE selects a 2D section for the check: 0 = the solid; 1 = the main-board face; 2 = mid-height; 3 = the antenna
 // face; 4 = halfway up the end's raised part, beside the antenna board; 5 = halfway down it, beside the main board.
