@@ -115,7 +115,7 @@ stand in it:
 | outline | the part stays within the board outline but for the far end |
 | whole | the two rails, the bridge behind the socket, the bar at the far end and the end itself are there, not cut through |
 | end | the thickened end is flush with both boards' outer faces, no higher, and the lanyard hole is open and ringed with material |
-| wall | no wall or roof is thinner than 0.8 mm (two 0.4 mm lines), whichever way it lies; a spot smaller than 1.5 mm², both sides together, is let pass (the raised end runs out in four such ridges, up to 0.25 mm high) |
+| wall | no wall or roof is thinner than 0.8 mm (two 0.4 mm lines), whichever way it lies; a spot smaller than 1 mm², both sides together, is let pass (the raised end runs out in four such ridges, up to 0.25 mm high) |
 | mesh | the part is one closed piece, both as written and as a slicer reads it, with corners within 10 µm welded |
 | files | `out/spacer.stl` and `out/spacer.3mf` are this part, and `out/spacer-print.stl` is this part turned over, not mirrored |
 

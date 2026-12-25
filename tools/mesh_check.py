@@ -1,4 +1,4 @@
-# Shared check, version 0.2.0. Change the original, not this copy: 9fa087e17c0c6f23
+# Shared check, version 0.3.1. Change the original, not this copy: a4f747a16c776e21
 """Read an STL the way a slicer does and report what would break the print.
 
 Guards against: a mesh with holes, or with edges that more than two faces share (a slicer fills or drops them, and the
@@ -41,10 +41,11 @@ def read_stl(path):
         rec = np.frombuffer(data[84:84 + 50 * n], dtype=np.dtype([("n", "<3f4"), ("v", "<9f4"), ("a", "<u2")]), count=n)
         tris = rec["v"].reshape(-1, 3, 3).astype(np.float64)
     else:
-        corners = re.findall(rb"vertex\s+(\S+)\s+(\S+)\s+(\S+)", data, re.IGNORECASE)
+        number = rb"\s+([-+.\w]*\d[-+.\w]*|[-+]?nan|[-+]?inf)"
+        corners = re.findall(rb"vertex" + 3 * number, data, re.IGNORECASE)
         if len(corners) % 3:
             raise ValueError(f"{path}: cut off in the middle of a triangle")
-        tris = np.array(corners, dtype="S32").astype(np.float64).reshape(-1, 3, 3)
+        tris = np.array(corners, dtype=bytes).astype(np.float64).reshape(-1, 3, 3)
     if not len(tris):
         raise ValueError(f"{path}: no triangles in it; not an STL, or cut off")
     if not np.isfinite(tris).all():
@@ -60,24 +61,15 @@ def weld(tris, tol=MERGE):
     graph = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n))
     _, label = connected_components(graph, directed=False)
     # Points in a row, each within tol of the next, would all become one: a hole drawn as a fine circle would vanish whole.
-    # A group that reaches too far is taken apart again: each point goes to the first one left that is within tol.
+    # A group that reaches further than any one point could be meant for is left as it was written.
     low, high = np.full((label.max() + 1, 3), np.inf), np.full((label.max() + 1, 3), -np.inf)
     np.minimum.at(low, label, pts)
     np.maximum.at(high, label, pts)
-    long = np.flatnonzero(np.linalg.norm(high - low, axis=1) > REACH)
-    if len(long):
-        label, fresh = label.copy(), label.max() + 1
-        order = np.argsort(label, kind="stable")
-        start = np.searchsorted(label[order], long)
-        stop = np.searchsorted(label[order], long, side="right")
-        for members in [order[i:j] for i, j in zip(start, stop)]:
-            spots, back = np.unique(pts[members], axis=0, return_inverse=True)
-            near, mine = cKDTree(spots).query_ball_point(spots, tol), np.full(len(spots), -1)
-            for i in range(len(spots)):
-                if mine[i] < 0:
-                    mine[[j for j in near[i] if mine[j] < 0]] = fresh
-                    fresh += 1
-            label[members] = mine[back.reshape(-1)]
+    fine = (np.linalg.norm(high - low, axis=1) > REACH)[label]
+    if fine.any() and tol > WRITTEN:
+        _, own = weld(pts[fine].reshape(-1, 1, 3).repeat(3, axis=1), WRITTEN)
+        label = label.copy()
+        label[fine] = label.max() + 1 + own[:, 0]
         label = np.unique(label, return_inverse=True)[1].reshape(-1)
     first = np.full(label.max() + 1, -1)
     for i in range(n - 1, -1, -1):

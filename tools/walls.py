@@ -1,4 +1,4 @@
-# Shared check, version 0.2.0. Change the original, not this copy: 01bd3d62d35c652d
+# Shared check, version 0.3.1. Change the original, not this copy: e422e35ff35b91fb
 """Walls, webs and pins too thin to print, found on the exported mesh itself, whichever way they lie.
 
 Guards against: material under the width a printer lays down cleanly, which comes out as a hole or a loose skin, or gets the
@@ -7,7 +7,8 @@ part refused by a print shop.
 Two questions are asked at points all over the surface, a fifth of the least wall apart:
   facing   Set a ball as wide as the least wall against the inside, at the point. Does it run into a surface that faces the
            point, within 30 degrees? Then there is a wall between them thinner than the ball. An inside edge or tip, such as
-           the bottom of a groove or of a drilled hole, faces every way between the surfaces that meet in it.
+           the bottom of a groove or of a drilled hole, faces every way between the surfaces that meet in it, and two of
+           them may face each other.
   room     Is there a place near by where the ball fits at all? A pin or strut with three or five sides has no two that face
            each other, but no ball fits in it. Near by is 1.25 times the least wall, further than any corner is from a ball
            pushed into it, and further than the edge of a wedge of 35 degrees.
@@ -20,6 +21,7 @@ from itertools import chain
 from pathlib import Path
 
 import numpy as np
+from scipy.optimize import nnls
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
@@ -74,46 +76,61 @@ def sample(tris, spacing):
     return pts[keep], normal[keep], np.bincount(group.reshape(-1), area)
 
 
-def inside_edges(tris, spacing):
-    """Points along the edges and at the tips where the surface folds inward, by 20 degrees or more: (points, the direction
-    along the edge, zero at a tip, the middle of the directions it faces, how far they spread to each side)."""
-    pts, faces = weld(tris, 1e-5)
-    faces = faces[whole(faces)]
-    a, b, c = (pts[faces[:, i]] for i in range(3))
-    normal = np.cross(b - a, c - a)
-    size = np.linalg.norm(normal, axis=1)
-    faces, normal = faces[size > 1e-9], normal[size > 1e-9] / size[size > 1e-9, None]
-    n = len(faces)
-    ends, third = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), np.concatenate([faces[:, 2], faces[:, 0], faces[:, 1]])
-    face = np.tile(np.arange(n), 3)
-    ends = np.sort(ends, axis=1)
-    order = np.lexsort((ends[:, 1], ends[:, 0]))
-    ends, third, face = ends[order], third[order], face[order]
-    pair = np.flatnonzero((ends[:-1] == ends[1:]).all(1))                    # the two faces of each edge
-    p, q, f, g, tip = ends[pair, 0], ends[pair, 1], face[pair], face[pair + 1], third[pair + 1]
-    turn = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", normal[f], normal[g]), -1, 1)))
-    inward = np.einsum("ij,ij->i", pts[tip] - pts[p], normal[f]) > 0
-    sharp = inward & (turn > 20)
-    mean = normal[f] + normal[g]
-    mean /= np.maximum(np.linalg.norm(mean, axis=1), 1e-12)[:, None]
-    span = pts[q] - pts[p]
-    length = np.linalg.norm(span, axis=1)
-    e, i = cut_up(np.ceil(length[sharp] / spacing).astype(int))
-    e = np.flatnonzero(sharp)[e]
-    along = pts[p[e]] + ((i + 0.5) / np.ceil(length[e] / spacing))[:, None] * span[e]
-    # a tip: a corner none of whose edges folds outward, and whose faces together spread wide
-    blunt = np.ones(len(pts), bool)
-    blunt[np.concatenate([p[~inward & (turn > 1)], q[~inward & (turn > 1)]])] = False
-    middle = np.zeros((len(pts), 3))
-    for k in range(3):
-        np.add.at(middle, faces[:, k], normal)
-    middle /= np.maximum(np.linalg.norm(middle, axis=1), 1e-12)[:, None]
-    wide = np.zeros(len(pts))
-    for k in range(3):
-        np.maximum.at(wide, faces[:, k], np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", normal, middle[faces[:, k]]), -1, 1))))
-    tips = np.flatnonzero(blunt & (wide > 10) & (np.bincount(faces.ravel(), minlength=len(pts)) > 0))
-    return (np.vstack([along, pts[tips]]), np.vstack([span[e] / length[e, None], np.zeros((len(tips), 3))]),
-            np.vstack([mean[e], middle[tips]]), np.concatenate([turn[e] / 2, wide[tips]]))
+class Folds:
+    """Points along the edges and at the tips where the surface folds inward, by 20 degrees or more, and which ways each faces:
+    every way between the surfaces that meet there."""
+    def __init__(self, tris, spacing):
+        pts, faces = weld(tris, 1e-5)
+        faces = faces[whole(faces)]
+        a, b, c = (pts[faces[:, i]] for i in range(3))
+        normal = np.cross(b - a, c - a)
+        size = np.linalg.norm(normal, axis=1)
+        faces, normal = faces[size > 1e-9], normal[size > 1e-9] / size[size > 1e-9, None]
+        ends = np.sort(np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+        third, face = np.concatenate([faces[:, 2], faces[:, 0], faces[:, 1]]), np.tile(np.arange(len(faces)), 3)
+        order = np.lexsort((ends[:, 1], ends[:, 0]))
+        ends, third, face = ends[order], third[order], face[order]
+        pair = np.flatnonzero((ends[:-1] == ends[1:]).all(1))                # the two faces of each edge
+        p, q, f, g, tip = ends[pair, 0], ends[pair, 1], face[pair], face[pair + 1], third[pair + 1]
+        turn = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", normal[f], normal[g]), -1, 1)))
+        inward = np.einsum("ij,ij->i", pts[tip] - pts[p], normal[f]) > 0
+        sharp = np.flatnonzero(inward & (turn > 20))
+        middle = normal[f[sharp]] + normal[g[sharp]]
+        middle /= np.maximum(np.linalg.norm(middle, axis=1), 1e-12)[:, None]
+        span = pts[q[sharp]] - pts[p[sharp]]
+        length = np.linalg.norm(span, axis=1)
+        steps = np.ceil(length / spacing)
+        e, i = cut_up(steps.astype(int))
+        # a tip: a corner none of whose edges folds outward, and whose faces together spread wide
+        blunt = np.ones(len(pts), bool)
+        blunt[np.concatenate([p[~inward & (turn > 1)], q[~inward & (turn > 1)]])] = False
+        corner, own = np.concatenate([faces[:, k] for k in range(3)]), np.tile(np.arange(len(faces)), 3)
+        order = np.argsort(corner, kind="stable")
+        tips, first = np.unique(corner[order], return_index=True)
+        self.around = {}                                                     # a tip's number: the normals of the faces round it
+        for v, mine in zip(tips, np.split(own[order], first[1:])):
+            if blunt[v]:
+                round_it = np.unique(np.round(normal[mine], 6), axis=0)
+                if (round_it @ round_it.T).min() < np.cos(np.radians(20)):
+                    self.around[len(e) + len(self.around)] = (v, round_it)
+        at = [v for v, _ in self.around.values()]
+        self.pts = np.vstack([pts[p[sharp]][e] + ((i + 0.5) / steps[e])[:, None] * span[e], pts[at]])
+        self.edges, self.run = len(e), np.concatenate([(length / steps)[e], np.zeros(len(at))])
+        self.way, self.middle, self.spread = (span / length[:, None])[e], middle[e], turn[sharp][e] / 2
+
+    def off(self, j, way):
+        """How many degrees each fold j is from facing the way given with it."""
+        out, edge = np.zeros(len(j)), j < self.edges
+        k, u = j[edge], way[edge]
+        along = np.einsum("ij,ij->i", u, self.way[k])
+        level = u - along[:, None] * self.way[k]
+        level /= np.maximum(np.linalg.norm(level, axis=1), 1e-12)[:, None]
+        round_it = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", level, self.middle[k]), -1, 1)))
+        out[edge] = np.hypot(np.degrees(np.arcsin(np.clip(np.abs(along), 0, 1))), np.maximum(round_it - self.spread[k], 0))
+        for n in np.flatnonzero(~edge):                                      # how far off the nearest way between a tip's faces is
+            mix, miss = nnls(self.around[j[n]][1].T, way[n])
+            out[n] = np.degrees(np.arcsin(min(miss, 1))) if mix.any() else 180
+        return out
 
 
 def pairs_within(tree, center, radius):
@@ -130,7 +147,7 @@ def pairs_within(tree, center, radius):
 
 def thin_points(tris, least):
     """Every sampled point where the material is thinner than least: (points, thickness there or nan where only the room is too
-    small, the area each stands for)."""
+    small, the area each stands for, which is 0 for the tip of an inside corner)."""
     limit = least - SLACK
     if not limit > SLACK:
         raise ValueError(f"a least wall of {least:g} mm cannot be measured")
@@ -142,18 +159,29 @@ def thin_points(tris, least):
     for i, j in pairs_within(tree, center, radius):
         far = np.einsum("ij,ij->i", normal[i], normal[j]) < -opposite
         np.minimum.at(thick, i[far], np.einsum("ij,ij->i", pts[i] - pts[j], normal[i])[far])
-    fold, way, middle, spread = inside_edges(tris, spacing)
-    if len(fold):
-        for i, j in pairs_within(cKDTree(fold), center, radius):
-            along = np.einsum("ij,ij->i", normal[i], way[j])
-            off = np.degrees(np.arcsin(np.clip(np.abs(along), 0, 1)))        # how far the point looks along the edge
-            level = along[:, None] * way[j] - normal[i]
-            level /= np.maximum(np.linalg.norm(level, axis=1), 1e-12)[:, None]
-            round_it = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", level, middle[j]), -1, 1)))
-            far = np.hypot(off, np.maximum(round_it - spread[j], 0)) < FACING
-            alone = i[far][np.isinf(thick[i[far]])]
-            np.minimum.at(thick, i[far], np.einsum("ij,ij->i", pts[i] - fold[j], normal[i])[far])
-            one_sided[alone] = True                                          # the groove's own sides do not count as the web's
+    folds, extra = Folds(tris, spacing), []
+    if len(folds.pts):
+        for i, j in pairs_within(cKDTree(folds.pts), center, radius):
+            far = folds.off(j, -normal[i]) < FACING
+            i, j = i[far], j[far]
+            depth = np.einsum("ij,ij->i", pts[i] - folds.pts[j], normal[i])
+            one_sided[i[np.isinf(thick[i])]] = True                          # the groove's own sides do not count as the web's
+            np.minimum.at(thick, i, depth)
+            tips = np.flatnonzero(j >= folds.edges)
+            for t in np.unique(j[tips]):
+                extra.append((folds.pts[t], depth[tips[j[tips] == t]].min(), 0.0))
+        # two folds, one from each side
+        pairs = cKDTree(folds.pts).query_pairs(limit, output_type="ndarray")
+        if len(pairs):
+            across = folds.pts[pairs[:, 1]] - folds.pts[pairs[:, 0]]
+            gap = np.linalg.norm(across, axis=1)
+            pairs, across, gap = pairs[gap > 1e-6], across[gap > 1e-6], gap[gap > 1e-6]
+            across /= gap[:, None]
+            lean = folds.off(pairs[:, 0], -across)
+            near = lean < FACING
+            near[near] = lean[near] + folds.off(pairs[near, 1], across[near]) < FACING      # both together, as two faces would
+            for (m, n), g in zip(pairs[near], gap[near]):
+                extra.append(((folds.pts[m] + folds.pts[n]) / 2, g, least * (folds.run[m] + folds.run[n]) / 2))
     area = np.where(one_sided, 2 * area, area)
     fits = tree.query_ball_point(center, ROOM * limit / 2, return_length=True, workers=-1) == 0
     if fits.any():
@@ -162,7 +190,8 @@ def thin_points(tris, least):
         reach = np.full(len(pts), np.inf)
     thick[np.isinf(thick) & (reach > FAR * least)] = np.nan
     thin = ~np.isinf(thick)
-    return pts[thin], thick[thin], area[thin]
+    more = [np.array(x, float) for x in zip(*extra)] if extra else (np.empty((0, 3)), np.empty(0), np.empty(0))
+    return np.vstack([pts[thin], more[0]]), np.concatenate([thick[thin], more[1]]), np.concatenate([area[thin], more[2]])
 
 
 def spots(tris, least, spot=None):
@@ -181,6 +210,8 @@ def spots(tris, least, spot=None):
     order = np.argsort(label, kind="stable")
     for group in np.split(order, np.flatnonzero(np.diff(label[order])) + 1):
         total = area[group].sum()
+        if (area[group] == 0).any():                         # the nearer a tip is to breaking through, the less the ball
+            total = max(total, least ** 2)                   # shows of it; it counts all the same
         if total >= (SPOT * least ** 2 if spot is None else spot):
             p, t = pts[group], np.where(np.isnan(thick[group]), np.inf, thick[group])
             out.append(dict(thick=float(t.min()) if np.isfinite(t.min()) else float("nan"), area=float(total),

@@ -72,8 +72,8 @@ SCREW_TIP_MARGIN = 0.05
 SCREW_MIN_THREAD = 2.5
 OUTLINE_GROW = 0.05
 MIN_PRINT_WALL = 0.8
-THIN_SPOT = 1.5        # mm2, both sides together: the raised end runs out into the band at four tips, each a ridge of about
-                       # 1.2 mm2 and no more than 0.25 mm high, which prints as part of the surface it stands on
+THIN_SPOT = 1.0        # mm2, both sides together: the raised end runs out into the band at four tips, each a ridge of about
+                       # 0.6 mm2 and no more than 0.25 mm high, which prints as part of the surface it stands on
 SAME = 0.02            # a face this close to where it should be is there
 SEAT = 4.0             # mm2 of flat ground beside each post, for each board to rest on
 FLUSH = 7.0            # mm2 of flat face on each side of the end, to the left of the hole and to the right
