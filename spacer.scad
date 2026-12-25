@@ -29,7 +29,7 @@ USB_H = 3.0;          // USB-C socket's height above the main board (CALIPER; a 
 POST_H = 2.0;         // brass posts' height above the main board (CALIPER); they stop short of the antenna board
 BOARD_T = 1.0;        // each board's thickness (CALIPER on the antenna board; the main board assumed the same)
 BATTERY = [20.0, 20.0, 2.7];   // 302020 LiPo cell as fitted, 90 mAh (CALIPER)
-SCREW_L = 5.0;        // M1.4 screw length under the head (the original is 5.5)
+SCREW_L = 5.0;        // the screw's length under its head (the original is 5.5)
 
 /* [Board] */
 BOARD_W = 24.30;      // GERBER
@@ -39,7 +39,7 @@ BOARD_R = 5.80;       // corner radius, GERBER
 /* [Posts and buttons] */
 POSTS = [[-7.5, -4.5], [7.5, -4.5], [-7.5, -35.95], [7.5, -35.95]];  // GERBER (plated 2.54 mm holes)
 POST_D = 2.5;         // post diameter, ESTIMATE: it sits in a 2.54 mm hole (GERBER)
-POST_HOLE_D = 3.0;    // ESTIMATE: 0.25 mm a side around the post; also clears the M1.4 screw
+POST_HOLE_D = 3.0;    // ESTIMATE: 0.25 mm a side around the post; also clears the screw
 BUTTONS = [[-7.8, -10.2], [7.8, -10.2]];  // switch centres, GERBER (centre of each 4-pad footprint)
 STEM_HOLE_D = 3.0;    // through-hole for the switch's stem, ESTIMATE (the antenna board's hole is 2.2, GERBER)
 SWITCH_POCKET = [5.2, 8.1];   // relief over each switch and its pads: the pads span 4.6 x 7.5 (GERBER) + 0.3 a side

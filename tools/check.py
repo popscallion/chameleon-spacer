@@ -5,7 +5,7 @@ board data in board/keepouts.json (from the published Gerbers) and the stack's n
 echoes:
 
   contact      no part of the face on the main board lands on a component pad (each pad grown 0.25 mm)
-  posts        each post (and the M1.4 screw in it) passes its hole with 0.2 mm or more to spare
+  posts        each post (and the screw above it) passes its hole with 0.2 mm or more to spare
   usb          the USB-C notch clears the socket's body by 0.2 mm or more, and the socket clears the
                antenna board by 0.1 mm or more
   battery      a 20 x 20 mm cell, grown 0.2 mm a side, fits the window at mid-height
@@ -54,7 +54,7 @@ SCREW_TIP_MARGIN = 0.05
 SCREW_MIN_THREAD = 2.5
 MIN_ROOF = 0.8
 OUTLINE_GROW = 0.05
-SCREW_D = 1.4
+SCREW_D = 1.6          # mm: the likely thread, M1.6 (an M1.4 does not hold in the posts)
 LIP_EDGE_CLEAR = 0.15  # mm: the raised end must not touch a board's edge (its design value is LIP_CLEAR, 0.2)
 MIN_PRINT_WALL = 0.8   # mm: two 0.4 mm lines; judged here, not taken from the part's own LIP_MIN
 RAISED_LOW = 0.3       # mm: a raised part lower than this (1.5 layers) over thin ground is a bump, not a wall

@@ -12,7 +12,7 @@ The Chameleon Ultra is two boards with a printed spacer between them:
 - the **main board**, whose inner face carries the USB-C socket, the two buttons and the 302020 LiPo cell; four brass
   threaded posts stand 2.0 mm proud of it;
 - the **spacer**, 3.6 mm thick on the original, a frame around the cell;
-- the **antenna board** (the 125 kHz coil), which rests on the spacer. Four M1.4 screws pass through it into the posts.
+- the **antenna board** (the 125 kHz coil), which rests on the spacer. Four small screws pass through it into the posts.
 
 The posts stop short of the antenna board, so the spacer alone sets the gap between the boards. The tallest part in
 that gap is the USB-C socket, 3.0 mm (measured). This spacer is **3.1 mm**: 0.1 mm over the socket, 0.4 mm over the
@@ -23,15 +23,18 @@ that gap is the USB-C socket, 3.0 mm (measured). This spacer is **3.1 mm**: 0.1 
 | Part | Original | With this spacer |
 |---|---|---|
 | Spacer | 3.6 mm | 3.1 mm |
-| Screws | M1.4 × 5.5, 1.0 mm head | M1.4 × 5, wafer head 0.5 mm or less, 2.4 mm across or more |
+| Screws | 5.5 mm long, 1.0 mm head | 5 mm long, wafer head 0.5 mm or less, 2.4 mm across or more; thread: see below |
 | Stack, board faces to board faces | 5.6 mm | 5.1 mm |
 
+- **Screw thread: try one by hand before buying four.** An M1.4 screw does not hold in the posts (tried). M1.6 × 0.35 is
+  the likely size, judged from photographs of an original screw beside one of known size, and not yet confirmed by
+  fitting one. Never force a screw: the posts are soldered in, and two of them carry the antenna.
 - **Screw length.** The stack the screw passes through is the antenna board (1.0), the gap (3.1) and the post standing
   in the main board (1.0): 5.1 mm. A 5 mm screw ends 0.1 mm inside the main board's outer face, as the original 5.5 mm
   screw does in the original 5.6 mm stack. The original screws are 0.4 mm too long here and would push on the main
-  board's front overlay. Use machine screws (M1.4 × 0.3): the posts are threaded.
+  board's front overlay. Use machine screws: the posts are threaded.
 - **Screw heads.** The screw holes in the antenna board are 1.8 mm, on 3.0 mm pads, so a head narrower than about
-  2.4 mm grips very little. Wafer (ultra-thin pan) heads come 0.45–0.55 mm high at M1.4, mostly with cross drives.
+  2.4 mm grips very little. Wafer (ultra-thin pan) heads come 0.45–0.55 mm high at this size, mostly with cross drives.
 - **The screws carry the antenna.** The two posts at the far end from the USB-C socket connect the antenna board's
   coil to the main board (schematic page 2: `P_LF_ANT_DRV`, `P_LF_ANT_RAW`); the two at the USB-C end carry nothing.
   The screw heads must bear on the antenna board's pads. Do not countersink the two far holes: a countersink cuts
