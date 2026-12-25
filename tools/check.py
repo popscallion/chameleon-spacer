@@ -1,30 +1,29 @@
 """Check the built spacer against the boards. Exits non-zero on any failure.
 
-It reads the part as OpenSCAD builds it (its mesh, and slices of it; not a second drawing of it) and compares it with the
-board data in board/keepouts.json (from the published Gerbers) and the stack's numbers, which spacer.scad
-echoes:
+It reads the part as OpenSCAD builds it, not the numbers it was built from, and compares it with the boards' data in
+board/keepouts.json (from the published Gerbers) and with the measured sizes that spacer.scad echoes. Each thing the part must
+make room for is a space of its own size and height, at its own place; no point of the part's surface may lie in it.
 
-  contact      no part of the face on the main board lands on a component pad (each pad grown 0.25 mm)
-  posts        each post (and the screw above it) passes its hole with 0.2 mm or more to spare
-  usb          the USB-C notch clears the socket's body by 0.2 mm or more, and the socket clears the
-               antenna board by 0.1 mm or more
-  battery      a 20 x 20 mm cell, grown 0.2 mm a side, fits the window at mid-height
+  boards       nothing of the part stands in either board's place, or nearer than 0.15 mm to its edge, and each board rests on
+               flat ground beside all four posts, the two faces as far apart as spacer.scad takes them to be
+  contact      nothing touches a component on the main board: 1.0 mm of height over each pad cluster (grown 0.25 mm a side),
+               2.0 mm over the switches
+  posts        each post, and the screw above it, passes its hole with 0.2 mm or more to spare, all the way through
+  buttons      each switch's stem passes, with 0.2 mm or more to spare
+  usb          the notch clears the socket's body by 0.2 mm or more over its whole height, and the socket clears the antenna
+               board by 0.1 mm or more
+  battery      a 20 x 20 mm cell, grown 0.2 mm a side, fits the window over the whole height
   posts_short  the posts stop 0.5 mm or more below the antenna board, so the spacer, not the posts, sets the gap
   screw        the screw's tip stays inside the main board (not through its outer face), with 2.5 mm or more of thread
                in the post
-  wall         no wall or roof is thinner than 0.8 mm (two 0.4 mm lines), wherever it is and whichever way it lies
-               (tools/walls.py, on the built part)
-  mesh         the built part is one closed piece, as written and as a slicer reads it with corners within 10 um welded
-               (tools/mesh_check.py)
-  gap          the faces the boards rest on are as far apart as the numbers above take them to be
-  file         out/spacer.stl is the part spacer.scad builds now, not an older one
-  outline      the part stays within the board's outline (grown 0.05 mm) but for the lanyard tab
-  lip          where the end is thickened, its faces sit flush with both boards' outer faces, it stays 0.15 mm or
-               more off the boards' edges at both levels, nothing stands over 0.3 mm proud where the end is narrower
-               than 0.8 mm in plan, and material rings the
-               lanyard hole at both levels (no slot from the hole to the seam)
+  outline      the part stays within the board's outline (grown 0.05 mm) but for the lanyard end
+  end          where the end is thickened its faces lie flush with both boards' outer faces, and the lanyard hole is open from
+               one to the other with material all round it
+  wall         no wall or roof is thinner than 0.8 mm (two 0.4 mm lines), whichever way it lies (tools/walls.py)
+  mesh         the part is one closed piece, as written and as a slicer reads it (tools/mesh_check.py)
+  files        out/spacer.stl is this part, and out/spacer-print.stl is this part turned over (not mirrored)
 
-Run:   uv run --python 3.12 --with shapely==2.1.2 --with scipy==1.18.1 python tools/check.py [-D NAME=VALUE ...]
+Run:   uv run --python 3.12 --with scipy==1.18.1 python tools/check.py [-D NAME=VALUE ...]
 Self-test (plants faults and expects each to fail):  ... python tools/check.py --selftest
 """
 
@@ -34,12 +33,10 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-from shapely.geometry import Point, Polygon, box
-from shapely.ops import unary_union
+from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import mesh_check  # noqa: E402
@@ -49,233 +46,307 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCAD = ROOT / "spacer.scad"
 KEEP = json.loads((ROOT / "board" / "keepouts.json").read_text())
 
-PAD_GROW = 0.25        # mm around each pad: solder fillets and the part's body overhang (estimate)
+# The boards, which the part cannot change
+OUTLINE = [KEEP["outline_main"][k] for k in ("x0", "y0", "x1", "y1")]
+BOARD_R = 5.8          # mm: the outline's corners (GERBER)
+STEMS = [(-7.8, -10.2), (7.8, -10.2)]   # the switches' centers (GERBER: the middle of each one's four pads)
+STEM_D = 2.2           # the antenna board's hole for a stem, so no stem is wider (GERBER)
+SWITCH_H = 2.0         # ESTIMATE: the switch bodies' height
+PART_H = 1.0           # the tallest of the other parts by its footprint, an SC-70-6 (DATASHEET)
+SCREW_D = 1.6          # the likely thread, M1.6 (an M1.4 does not hold in the posts)
+
+# Room to leave, mm
+PAD_GROW = 0.25        # around each pad: solder fillets and the part's body overhang (estimate)
 POST_CLEAR = 0.2
+STEM_CLEAR = 0.2
 USB_BODY_CLEAR = 0.2
 USB_TOP_CLEAR = 0.1
 BATTERY_GROW = 0.2
 POST_TOP_CLEAR = 0.5
+BOARD_EDGE_CLEAR = 0.15   # the raised end must not touch a board's edge (its design value is LIP_CLEAR, 0.2)
 SCREW_TIP_MARGIN = 0.05
 SCREW_MIN_THREAD = 2.5
 OUTLINE_GROW = 0.05
-SCREW_D = 1.6          # mm: the likely thread, M1.6 (an M1.4 does not hold in the posts)
-LIP_EDGE_CLEAR = 0.15  # mm: the raised end must not touch a board's edge (its design value is LIP_CLEAR, 0.2)
-MIN_PRINT_WALL = 0.8   # mm: two 0.4 mm lines; judged here, not taken from the part's own LIP_MIN
-SAME = 0.02            # mm: a face of the built part this close to its number is where it should be
-RAISED_LOW = 0.3       # mm: a raised part lower than this (1.5 layers) over thin ground is a bump, not a wall
+MIN_PRINT_WALL = 0.8
+SAME = 0.02            # a face this close to where it should be is there
+SEAT = 4.0             # mm2 of flat ground beside each post, for each board to rest on
+FLUSH = 20.0           # mm2 of flat face on each side of the end
 
 
-RUNNING = threading.Semaphore(8)   # OpenSCADs at once
+# --- Building and measuring. --------------------------------------------------------------------------------------------
 
-
-def openscad(defines, out, slice_, scad):
-    args = ["openscad", "-o", str(out), "-D", f"SLICE={slice_}"] + (["--export-format", "binstl"] if out.suffix == ".stl" else [])
+def openscad(defines, out, scad=SCAD):
+    args = ["openscad", "-o", str(out)] + (["--export-format", "binstl"] if out.suffix == ".stl" else [])
     for d in defines:
         args += ["-D", d]
-    with RUNNING:
-        r = subprocess.run(args + [str(scad)], capture_output=True, text=True)
+    r = subprocess.run(args + [str(scad)], capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit(f"openscad failed ({r.returncode}): {' '.join(args[1:])}\n{r.stderr}{r.stdout}")
     return r.stderr
 
 
-def svg_polygons(path):
-    """OpenSCAD's 2D SVG: one <path> with absolute M/L/z rings; y is flipped (SVG down = model -y)."""
-    text = path.read_text()
-    rings = []
-    for d in re.findall(r'd="([^"]+)"', text):
-        for ring in re.split(r"[zZ]", d):
-            pts = [(float(x), -float(y)) for x, y in re.findall(r"(-?[\d.]+)[ ,](-?[\d.]+)", ring)]
-            if len(pts) >= 3:
-                rings.append(Polygon(pts).buffer(0))
-    # even-odd fill: rings nest; XOR them
-    shape = Polygon()
-    for r in rings:
-        shape = shape.symmetric_difference(r)
-    return shape
-
-
-SLICES = {"bottom": 1, "mid": 2, "top": 3, "lip_above": 4, "lip_below": 5, "low_above": 6, "low_below": 7}
-
-
-def build(defines, scad=SCAD):
-    """The numbers spacer.scad echoes, its slices, and the built part's STL as bytes and as triangles."""
-    with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(8) as pool:
-        td = pathlib.Path(td)
-        solid = pool.submit(openscad, defines, td / "solid.stl", 0, scad)
-        for _ in pool.map(lambda n: openscad(defines, td / f"{n}.svg", SLICES[n], scad), SLICES):
-            pass
-        log = solid.result()
-        slices = {n: svg_polygons(td / f"{n}.svg") for n in SLICES}
-        stl, tris = (td / "solid.stl").read_bytes(), mesh_check.read_stl(td / "solid.stl")
+def build(defines=(), scad=SCAD):
+    """The numbers spacer.scad echoes, and the triangles of the part it builds."""
+    with tempfile.TemporaryDirectory() as td:
+        out = pathlib.Path(td) / "part.stl"
+        log = openscad(defines, out, scad)
+        tris = mesh_check.read_stl(out)
     m = re.search(r'ECHO: "CHECK ([^"]+)"', log)
     if not m:
         raise SystemExit("spacer.scad did not echo its CHECK line")
-    return {k: float(v) for k, v in (kv.split("=") for kv in m.group(1).split())}, slices, stl, tris
+    return {k: float(v) for k, v in (kv.split("=") for kv in m.group(1).split())}, tris
 
 
-def seats(tris):
-    """How high the two faces are that the boards rest on, read from the part: the flat ground between the boards."""
-    n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
-    flat = np.abs(n[:, 2]) > 0.9999 * np.linalg.norm(n, axis=1)
-    z, between = tris[:, 0, 2], tris[:, :, 1].min(1) > -35.0       # nearer the socket than the raised end
-    return z[flat & between & (n[:, 2] < 0)].min(), z[flat & between & (n[:, 2] > 0)].max()
-
-
-def rows(defines, scad=SCAD, thin_walls=True):
-    """Every row: (name, passes, detail). Looking for thin walls takes the longest, so it can be left out."""
-    p, s, stl, tris = build(defines, scad)
+def solid_at(tris, points):
+    """Whether each point is inside the part: a line straight up from it crosses the surface an odd number of times."""
+    a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+    det = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
+    keep = np.abs(det) > 1e-12
+    a, b, c, det = a[keep], b[keep], c[keep], det[keep]
     out = []
+    for x, y, z in np.asarray(points, float) + (1.3e-4, 1.7e-4, 0):          # off the corners and edges of the mesh
+        u = ((x - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (y - a[:, 1])) / det
+        v = ((b[:, 0] - a[:, 0]) * (y - a[:, 1]) - (x - a[:, 0]) * (b[:, 1] - a[:, 1])) / det
+        hit = (u >= 0) & (v >= 0) & (u + v <= 1)
+        out.append((a[hit, 2] + u[hit] * (b - a)[hit, 2] + v[hit] * (c - a)[hit, 2] > z).sum() % 2 == 1)
+    return np.array(out)
 
-    def row(name, ok, detail):
-        out.append((name, bool(ok), detail))
 
-    # contact: pads under the main-board face
-    pads = [box(c["x0"], c["y0"], c["x1"], c["y1"]).buffer(PAD_GROW, join_style=2) for c in KEEP["inner_face_pad_clusters"]]
-    hits = [i for i, pad in enumerate(pads) if s["bottom"].intersection(pad).area > 1e-4]
-    row("contact", not hits, f"{len(pads)} pad clusters, {len(hits)} under the main-board face"
-        + (f": clusters {hits}" if hits else ""))
+class Space:
+    """A room the part must leave empty: a rounded rectangle or a circle in plan, from z0 up to z1."""
+    def __init__(self, name, x0, y0, x1, y1, z0, z1, r=0.0):
+        self.name, self.low, self.high, self.z, self.r = name, np.array([x0, y0]), np.array([x1, y1]), (z0, z1), r
 
-    # posts: holes at every slice clear the post (bottom, up to its height) and the screw (above)
-    worst = 99.0
+    @classmethod
+    def round(cls, name, x, y, d, z0, z1):
+        return cls(name, x - d / 2, y - d / 2, x + d / 2, y + d / 2, z0, z1, d / 2)
+
+    def plan(self, xy):
+        """How far each point lies outside it in plan; negative inside."""
+        mid, half = (self.low + self.high) / 2, (self.high - self.low) / 2 - self.r
+        d = np.abs(xy - mid) - half
+        return np.linalg.norm(np.maximum(d, 0), axis=1) + np.minimum(d.max(1), 0) - self.r
+
+    def intrusion(self, tris, pts):
+        """What of the part is in it: the first point found, or None."""
+        inside = (pts[:, 2] > self.z[0]) & (pts[:, 2] < self.z[1])
+        inside[inside] = self.plan(pts[inside, :2]) < 0
+        if inside.any():
+            return pts[inside][0]
+        middle = np.array([*(self.low + self.high) / 2, sum(self.z) / 2])
+        return middle if solid_at(tris, [middle])[0] else None
+
+
+def spaces(p):
+    """Everything the part must make room for, by the row that names it. Each space that opens on a board's face starts a
+    little inside the board, so that a face of the part lying across it is found."""
+    gap, below = p["GAP"], -0.5
+    x0, y0, x1, y1 = OUTLINE
+    e = BOARD_EDGE_CLEAR
+    rows = {"boards": [Space(n, x0 - e, y0 - e, x1 + e, y1 + 1, *z, BOARD_R + e)
+                       for n, z in (("the main board's place", (-p["BOARD_T"] - 1, -SAME)),
+                                    ("the antenna board's place", (gap + SAME, gap + p["BOARD_T"] + 1)))]}
+    rows["contact"] = []
+    for i, c in enumerate(KEEP["inner_face_pad_clusters"]):
+        mid = np.array([c["x0"] + c["x1"], c["y0"] + c["y1"]]) / 2
+        switch = any(abs(mid[0] - x) < 2.5 and abs(mid[1] - y) < 4.0 for x, y in STEMS)
+        g = PAD_GROW
+        rows["contact"].append(Space(f"the {'switch' if switch else 'component'} at ({mid[0]:.1f}, {mid[1]:.1f})", c["x0"] - g, c["y0"] - g,
+                                     c["x1"] + g, c["y1"] + g, below, (SWITCH_H if switch else PART_H) - SAME))
+    rows["posts"] = [s for h in KEEP["post_holes"] for s in (
+        Space.round(f"the post at ({h['x']:.1f}, {h['y']:.1f})", h["x"], h["y"], p["POST_D"] + 2 * POST_CLEAR, below, p["POST_H"]),
+        Space.round(f"the screw at ({h['x']:.1f}, {h['y']:.1f})", h["x"], h["y"], SCREW_D + 2 * POST_CLEAR, p["POST_H"], gap + 0.5))]
+    rows["buttons"] = [Space.round(f"the stem at ({x}, {y})", x, y, STEM_D + 2 * STEM_CLEAR, below, gap + 0.5) for x, y in STEMS]
+    w = p["USB_W"] / 2 + USB_BODY_CLEAR
+    rows["usb"] = [Space("the socket", p["USB_X"] - w, -p["USB_D"] - USB_BODY_CLEAR, p["USB_X"] + w, 0.5, below, gap + 0.5)]
+    w, top = p["BATTERY_X"] / 2 + BATTERY_GROW, p["WINDOW_Y0"] - 0.3
+    rows["battery"] = [Space("the cell", -w, top - p["BATTERY_Y"] - 2 * BATTERY_GROW, w, top, below, gap + 0.5)]
+    return rows
+
+
+def flat_area(tris, z, up, near=lambda xy: np.full(len(xy), True)):
+    """The area of the part's level faces at height z, facing up or down, whose middles are near."""
+    n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]) / 2
+    area = np.linalg.norm(n, axis=1)
+    level = (np.abs(tris[:, :, 2] - z).max(1) < SAME) & ((n[:, 2] if up else -n[:, 2]) > 0.999 * area)
+    # level faces are few and large, so each counts by its points, not by its middle
+    pts, _, share = walls.sample(tris[level]) if level.any() else (np.empty((0, 3)), None, np.empty(0))
+    return share[near(pts[:, :2])].sum()
+
+
+def same_shape(a, b):
+    """Whether two meshes are one shape at one place, however each is cut into triangles."""
+    (pa, _, aa), (pb, _, ab) = walls.sample(a), walls.sample(b)
+    box = lambda t: np.concatenate([t.reshape(-1, 3).min(0), t.reshape(-1, 3).max(0)])
+    volume = lambda t: np.einsum("ij,ij->", t[:, 0], np.cross(t[:, 1], t[:, 2])) / 6
+    return (np.abs(box(a) - box(b)).max() < SAME and abs(volume(a) - volume(b)) < 0.5 and abs(aa.sum() - ab.sum()) < 1.0
+            and cKDTree(pb).query(pa)[0].max() < 0.3 and cKDTree(pa).query(pb)[0].max() < 0.3)
+
+
+# --- The rows. ----------------------------------------------------------------------------------------------------------
+
+def rows(defines=(), scad=SCAD, thin_walls=True):
+    """Every row: (name, passes, detail). Looking for thin walls takes the longest, so it can be left out."""
+    p, tris = build(defines, scad)
+    pts, _, _ = walls.sample(tris, 0.15)
+    gap, thick, out = p["GAP"], p["BOARD_T"], []
+
+    def row(name, faults, right):
+        out.append((name, not faults, "; ".join(faults) or right))
+
+    def found(places):
+        hits = [(s.name, s.intrusion(tris, pts)) for s in places]
+        return [f"the part is in {n}, at ({at[0]:.1f}, {at[1]:.1f}, {at[2]:.2f})" for n, at in hits if at is not None]
+
+    room = spaces(p)
+    poor = []
     for h in KEEP["post_holes"]:
-        c = Point(h["x"], h["y"])
-        post = c.buffer(p["POST_D"] / 2)
-        screw = c.buffer(SCREW_D / 2)
-        for name, sh in s.items():
-            body = post if name == "bottom" or (name == "mid" and p["GAP"] / 2 < p["POST_H"]) else screw
-            gap = sh.distance(body) if not sh.intersects(body) else -sh.intersection(body).area
-            worst = min(worst, gap)
-    row("posts", worst >= POST_CLEAR - 1e-6, f"least clearance {worst:.2f} mm (need {POST_CLEAR})")
+        beside = lambda xy: np.linalg.norm(xy - (h["x"], h["y"]), axis=1) < 4.5
+        poor += [f"{a:.1f} mm2 of flat ground for the {board} board beside the post at ({h['x']:.1f}, {h['y']:.1f}), wants {SEAT:g}"
+                 for board, z, up in (("main", 0.0, False), ("antenna", gap, True)) if (a := flat_area(tris, z, up, beside)) < SEAT]
+    row("boards", found(room["boards"]) + poor, f"both lie flat, {gap:g} mm apart")
+    row("contact", found(room["contact"]), f"clear of all {len(room['contact'])} pad clusters")
+    row("posts", found(room["posts"]), f"{POST_CLEAR} mm or more round each post and screw")
+    row("buttons", found(room["buttons"]), f"{STEM_CLEAR} mm or more round each stem")
+    over = gap - p["USB_H"]
+    row("usb", found(room["usb"]) + ([f"{over:.2f} mm over the socket, wants {USB_TOP_CLEAR}"] if over < USB_TOP_CLEAR - 1e-6 else []),
+        f"{USB_BODY_CLEAR} mm or more round the socket, {over:.2f} over it")
+    row("battery", found(room["battery"]) + ([f"a {p['BATTERY_Z']} mm cell in a {gap:g} mm gap"] if p["BATTERY_Z"] >= gap else []),
+        f"the cell fits, {gap - p['BATTERY_Z']:.2f} mm over it")
 
-    # usb: notch vs body footprint, and height vs gap
-    usb = box(p["USB_X"] - p["USB_W"] / 2, -p["USB_D"], p["USB_X"] + p["USB_W"] / 2, 0.5)
-    d = min(sh.distance(usb) if not sh.intersects(usb) else -1.0 for sh in s.values())
-    row("usb", d >= USB_BODY_CLEAR - 1e-6 and p["GAP"] - p["USB_H"] >= USB_TOP_CLEAR - 1e-6,
-        f"notch clears the body by {d:.2f} mm (need {USB_BODY_CLEAR}); socket {p['USB_H']} under a {p['GAP']} gap "
-        f"leaves {p['GAP'] - p['USB_H']:.2f} mm (need {USB_TOP_CLEAR})")
+    short = gap - p["POST_H"]
+    row("posts_short", [f"the posts stop {short:.2f} mm under the antenna board, wants {POST_TOP_CLEAR}"] if short < POST_TOP_CLEAR - 1e-6 else [],
+        f"the posts stop {short:.2f} mm under the antenna board")
+    tip, thread = 2 * thick + gap - p["SCREW_L"], p["SCREW_L"] - thick - short
+    row("screw", ([f"the tip is {tip:.2f} mm inside the main board's outer face, wants {SCREW_TIP_MARGIN}"] if tip < SCREW_TIP_MARGIN - 1e-6 else [])
+        + ([f"{thread:.2f} mm of thread in the post and board, wants {SCREW_MIN_THREAD}"] if thread < SCREW_MIN_THREAD - 1e-6 else []),
+        f"tip {tip:.2f} mm inside the main board's outer face, {thread:.2f} mm of thread")
 
-    # battery: a grown cell placed in the window, from its start
-    y0 = p["WINDOW_Y0"] - 0.3
-    cell = box(-p["BATTERY_X"] / 2 - BATTERY_GROW, y0 - p["BATTERY_Y"] - 2 * BATTERY_GROW, p["BATTERY_X"] / 2 + BATTERY_GROW, y0)
-    over = s["mid"].intersection(cell).area
-    row("battery", over < 1e-4 and p["BATTERY_Z"] < p["GAP"],
-        f"{over:.3f} mm2 of spacer inside the grown cell; cell {p['BATTERY_Z']} tall in a {p['GAP']} gap")
+    x0, y0, x1, y1 = OUTLINE
+    board = Space("", x0, y0, x1, y1, 0, 0, BOARD_R)
+    at_end = pts[:, 1] < y0 + BOARD_R                        # there the outline leaves the board's corners for the end's round
+    stray = np.where(at_end, (np.abs(pts[:, 0]) > x1 + OUTLINE_GROW) | (pts[:, 1] < y0 - p["END"] - OUTLINE_GROW),
+                     board.plan(pts[:, :2]) > OUTLINE_GROW)
+    row("outline", [f"the part stands out at ({pts[stray][0][0]:.1f}, {pts[stray][0][1]:.1f}, {pts[stray][0][2]:.1f})"] if stray.any() else [],
+        "within the boards' outline but for the end")
 
-    row("posts_short", p["GAP"] - p["POST_H"] >= POST_TOP_CLEAR - 1e-6,
-        f"posts {p['POST_H']} tall stop {p['GAP'] - p['POST_H']:.2f} mm under the antenna board (need {POST_TOP_CLEAR})")
-
-    stack = p["BOARD_T"] + p["GAP"] + p["BOARD_T"]
-    thread = p["SCREW_L"] - p["BOARD_T"] - (p["GAP"] - p["POST_H"])
-    row("screw", p["SCREW_L"] <= stack - SCREW_TIP_MARGIN + 1e-6 and thread >= SCREW_MIN_THREAD - 1e-6,
-        f"{p['SCREW_L']} mm screw in a {stack:.2f} mm stack: tip {stack - p['SCREW_L']:.2f} mm inside the main board's outer "
-        f"face (need {SCREW_TIP_MARGIN}), {thread:.2f} mm in the post and board (need {SCREW_MIN_THREAD})")
+    if p["LIP"]:
+        beyond = lambda xy: xy[:, 1] < y0
+        areas = [flat_area(tris, z, up, beyond) for z, up in ((gap + thick, True), (-thick, False))]
+        faults = [f"{a:.1f} mm2 of the end is flush with the {n} board's outer face, wants {FLUSH:g}"
+                  for n, a in zip(("antenna", "main"), areas) if a < FLUSH]
+        faults += found([Space.round("the lanyard hole", 0, p["HOLE_Y"], p["HOLE_D"] - 0.05, -thick - 1, gap + thick + 1)])
+        turn = np.radians(np.arange(0, 360, 5))
+        for z in (gap + thick / 2, gap / 2, -thick / 2):     # a slot from the hole to the seam would leave the ring open
+            ring = np.column_stack([(p["HOLE_D"] / 2 + 0.6) * np.cos(turn), p["HOLE_Y"] + (p["HOLE_D"] / 2 + 0.6) * np.sin(turn), np.full(72, z)])
+            if not solid_at(tris, ring).all():
+                faults.append(f"no whole ring of material round the lanyard hole at height {z:.2f}")
+        row("end", faults, f"flush with both boards ({areas[0]:.0f} and {areas[1]:.0f} mm2), its hole open and ringed")
 
     if thin_walls:
-        thin = walls.faults(tris, MIN_PRINT_WALL)
-        row("wall", not thin, "; ".join(thin) or f"no wall or roof under {MIN_PRINT_WALL} mm")
-    broken = mesh_check.check_tris(tris)
-    row("mesh", not broken, "; ".join(broken) or "one closed piece")
+        row("wall", walls.faults(tris, MIN_PRINT_WALL), f"no wall or roof under {MIN_PRINT_WALL} mm")
+    row("mesh", mesh_check.check_tris(tris), "one closed piece")
 
-    low, high = seats(tris)
-    row("gap", abs(low) < SAME and abs(high - p["GAP"]) < SAME,
-        f"the boards rest at {low:.2f} and {high:.2f} on the built part (the numbers say 0 and {p['GAP']})")
     if not defines and scad == SCAD:
-        path = ROOT / "out" / "spacer.stl"
-        row("file", path.exists() and path.read_bytes() == stl, f"out/{path.name} is " + (
-            "what spacer.scad builds" if path.exists() and path.read_bytes() == stl else "not what spacer.scad builds now: run make"))
-
-    o = KEEP["outline_main"]
-    allowed = box(o["x0"], o["y0"], o["x1"], o["y1"]).buffer(OUTLINE_GROW, join_style=2)
-    allowed = unary_union([allowed, box(o["x0"] - 1, o["y0"] - p["TAB_LEN"] - 1, o["x1"] + 1, o["y0"] + 5.8)])
-    out_area = s["top"].difference(allowed).area
-    row("outline", out_area < 1e-4, f"{out_area:.3f} mm2 outside the board outline and the tab's band")
-    if p.get("LIP", 0):
-        board = box(-p["BOARD_W"] / 2 + p["BOARD_R"], -p["BOARD_L"] + p["BOARD_R"],
-                    p["BOARD_W"] / 2 - p["BOARD_R"], -p["BOARD_R"]).buffer(p["BOARD_R"], resolution=64)
-        below, above = -tris[:, :, 2].min(), tris[:, :, 2].max() - p["GAP"]      # as built, not as numbered
-        flush = abs(above - p["BOARD_T"]) < SAME and abs(below - p["BOARD_T"]) < SAME
-        edge = min(s[k].distance(board) if not s[k].intersects(board) else 0.0 for k in ("lip_above", "lip_below"))
-        # Thin raised material: where the end, seen from above, is narrower than a printable wall, nothing may stand
-        # more than RAISED_LOW proud of the band between the boards. (Judging each slice's own thinness flagged the
-        # fade's slope, which a slice always crosses in a thin line, though no wall there is thin.)
-        w = MIN_PRINT_WALL - 0.02
-        plan = s["mid"].difference(board.buffer(p["LIP_CLEAR"] - 0.01))
-        narrow = plan.difference(plan.buffer(-w / 2).buffer(w / 2))
-        sliver = max(s[k].intersection(narrow).area for k in ("low_above", "low_below"))
-        area = min(s[k].area for k in ("lip_above", "lip_below"))
-        # the lanyard hole must be ringed by material at both levels (a keyhole slot to the seam leaves it open)
-        ringed = min(sum(1 for g in getattr(s[k], "geoms", [s[k]]) for r in g.interiors if Polygon(r).centroid.y < -p["BOARD_L"])
-                     for k in ("lip_above", "lip_below"))
-        row("lip", flush and edge >= LIP_EDGE_CLEAR - 1e-6 and sliver < 0.01 and area > 1.0 and ringed >= 1,
-            f"raised {above:.2f} above and {below:.2f} below for {p['BOARD_T']} mm boards"
-            f" ({'flush' if flush else 'NOT flush'}); {edge:.2f} mm off the boards' edges (need {LIP_EDGE_CLEAR});"
-            f" raised over thin ground {sliver:.3f} mm2; {area:.1f} mm2 in section; hole ringed by material: {'yes' if ringed else 'NO'}")
+        turned = tris * (-1, 1, -1)                          # about its long axis; two signs change, so it is not mirrored
+        turned = turned - (0, 0, turned[:, :, 2].min())
+        faults = []
+        for name, want in (("spacer.stl", tris), ("spacer-print.stl", turned)):
+            path = ROOT / "out" / name
+            if not path.exists() or not same_shape(mesh_check.read_stl(path), want):
+                faults.append(f"out/{name} is missing, or not the part spacer.scad builds: make -B out/{name}")
+        row("files", faults, "out/spacer.stl is this part, out/spacer-print.stl the same turned over")
     return out
 
 
-PLANTED = [   # a fault, planted by a changed number, and the row that must fail
-    (["GAP=3.0"], "usb"),                       # the socket would touch the antenna board
-    (["SWITCH_POCKET_DEPTH=0"], "contact"),     # the face lands on the switches' pads
-    (["POST_HOLE_D=2.6"], "posts"),             # the hole grips the post
-    (["POST_H=2.7"], "posts_short"),            # the posts would near the antenna board and set the gap themselves
-    (["USB_NOTCH_DEPTH=7.4"], "usb"),           # the notch touches the back of the socket
-    (["SCREW_L=5.5"], "screw"),                 # the original screw would poke through the main board
-    (["WINDOW_X=9.8"], "battery"),              # the cell no longer fits
-    (["WINDOW_X=12.2"], "mesh"),                # the window cuts through both sides: a part in two pieces
-    (["FAR_RELIEF_DEPTH=2.5"], "wall"),         # a relief nearly through the part
-    (["BOARD_W=25.5"], "outline"),              # a wall outside the board's edge
-    (["LIP_CLEAR=0"], "lip"),                   # the raised end touches the boards' edges
-    (["LIP_ABOVE=0.6"], "lip"),                 # the raised end stops short of the antenna board's face
-    (['BLEND="square"', "LIP_MIN=0.01"], "lip"),             # square tips kept at full height to nothing
-    (['BLEND="none"', "EDGE_R=0", "LIP_MIN=0.01"], "lip"),    # no round, and the square stop as thin as it comes
-    (["HOLE_GAP=0.3"], "lip"),                  # the hole breaks into the seam: no ring of material round it
-    (["CHAMFER_INSET=0"], "mesh"),              # two cuts that meet in one circle: edges shared by four faces
-    (["OPEN_THIN_WALLS=false"], "wall"),        # the cuts as first drawn: 0.15 mm between a post's hole and its switch's relief
-]
-BUILT_WRONG = [   # the numbers left alone and the shape changed under them: what only the built part shows
-    ("the raised end 0.3 short of both boards' faces", "lip",
+# --- The self-test. -----------------------------------------------------------------------------------------------------
+
+def add(shape):
+    return [("            band();\n", f"            band(); {shape}\n")]
+
+
+def cut(shape):
+    return [("        hole_chamfers();\n", f"        hole_chamfers(); {shape}\n")]
+
+
+def around(shape):
+    return [("module spacer() {", f"module spacer() {{ {shape} }}\nmodule spacer0() {{")]
+
+
+PLANTED = [   # what is wrong with the part, the row that must say so, the numbers changed, the changes to the drawing
+    ("the socket would touch the antenna board", "usb", ["GAP=3.0"], []),
+    ("the notch touches the back of the socket", "usb", ["USB_NOTCH_DEPTH=7.4"], []),
+    ("a shelf inside the USB-C notch", "usb", [], add("translate([-6, -8.5, 1.75]) cube([12, 4, 1.2]);")),
+    ("no relief over the switches", "contact", ["SWITCH_POCKET_DEPTH=0"], []),
+    ("too shallow a relief over the switches", "contact", ["SWITCH_POCKET_DEPTH=1.5"], []),
+    ("too shallow a relief behind the socket", "contact", ["BRIDGE_RELIEF_DEPTH=0.5"], []),
+    ("too shallow a relief beside the ears", "contact", ["FRONT_PADS_DEPTH=0.5"], []),
+    ("too shallow a relief at the far end", "contact", ["FAR_RELIEF_DEPTH=0.5"], []),
+    ("the part mirrored", "contact", [], around("mirror([1, 0, 0]) spacer0();")),
+    ("post holes that grip", "posts", ["POST_HOLE_D=2.6"], []),
+    ("a post hole blocked halfway up", "posts", [], add("translate([POSTS[0][0], POSTS[0][1], 1.7]) cylinder(d = 3.6, h = 1.2);")),
+    ("posts nearly as tall as the gap", "posts_short", ["POST_H=2.7"], []),
+    ("the original screw, through the main board", "screw", ["SCREW_L=5.5"], []),
+    ("a screw too short to hold", "screw", ["SCREW_L=4.5"], []),
+    ("stem holes too small", "buttons", ["STEM_HOLE_D=2.4"], []),
+    ("stem holes a millimeter off", "buttons", [], [("for (b = BUTTONS) translate(b) circle(d = STEM_HOLE_D);",
+                                                    "for (b = BUTTONS) translate([b[0], b[1] - 1]) circle(d = STEM_HOLE_D);")]),
+    ("a window too narrow for the cell", "battery", ["WINDOW_X=9.8"], []),
+    ("a low shelf in the window", "battery", [], add("translate([-11, -30, 0.3]) cube([5, 8, 0.9]);")),
+    ("a wall outside the board's edge", "outline", ["BOARD_W=25.5"], []),
+    ("a low flange on one side", "outline", [], around("translate([11, -30, 0]) cube([2.6, 14, 1.2]); spacer0();")),
+    ("the raised end against the boards' edges", "boards", ["LIP_CLEAR=0"], []),
+    ("the raised end set for a shorter board", "boards", ["BOARD_L=39.4"], []),
+    ("a step under the antenna board's far edge", "boards", [], add("translate([-5, -40.45, 3.0]) cube([10, 2.5, 0.5]);")),
+    ("the band between the boards 0.1 thinner", "boards", [], [("module band() {", "module band() { scale([1, 1, 3.0 / 3.1])")]),
+    ("the antenna board's seat low but for one spot", "boards", [], cut(
+        "difference() { translate([-13, -34.9, 2.85]) cube([26, 36, 2]); translate([-12.2, -34, 2]) cube([1.2, 2, 3]); }")),
+    ("the USB-C end cut off", "boards", [], cut("translate([-20, -14.5, -5]) cube([40, 20, 15]);")),
+    ("the raised end 0.3 short of both boards' faces", "end", [],
      [("GAP + LIP_ABOVE * sv", "GAP + (LIP_ABOVE - 0.3) * sv"), ("-LIP_BELOW * sv", "-(LIP_BELOW - 0.3) * sv")]),
-    ("a switch's relief cut 0.9 too deep", "wall",
-     [("if (SWITCH_POCKET_DEPTH > z) for", "if (SWITCH_POCKET_DEPTH + 0.9 > z) for"),
-      ("for (d = [SWITCH_POCKET_DEPTH,", "for (d = [SWITCH_POCKET_DEPTH, SWITCH_POCKET_DEPTH + 0.9,")]),
-    ("the band between the boards 0.1 thinner", "gap", [("module band() {", "module band() { scale([1, 1, 3.0 / 3.1])")]),
+    ("the lanyard hole plugged halfway", "end", [], add("translate([0, -42.9, 1.0]) cylinder(d = 3, h = 1.2);")),
+    ("the lanyard hole broken into the seam", "end", ["HOLE_GAP=0.3"], []),
+    ("a relief nearly through the part", "wall", ["FAR_RELIEF_DEPTH=2.5"], []),
+    ("a switch's relief cut 0.9 too deep", "wall", [], [("if (SWITCH_POCKET_DEPTH > z) for", "if (SWITCH_POCKET_DEPTH + 0.9 > z) for"),
+                                                       ("for (d = [SWITCH_POCKET_DEPTH,", "for (d = [SWITCH_POCKET_DEPTH, SWITCH_POCKET_DEPTH + 0.9,")]),
+    ("0.15 mm between a post's hole and its switch's relief", "wall", ["OPEN_THIN_WALLS=false"], []),
+    ("the window cut through both sides, a part in two", "mesh", ["WINDOW_X=12.2"], []),
+    ("two cuts that meet in one circle", "mesh", ["CHAMFER_INSET=0"], []),
 ]
+RIGHT = [["GAP=3.2"], ["GAP=3.6", "SCREW_L=5.5"], ["HOLE_D=3"], ["TAB_LEN=8"], ["TAB=false"], ["LIP=false"], ["WINDOW_R=1"], ["$fa=5"]]
 
 
 def selftest():
     source = SCAD.read_text()
-    with tempfile.TemporaryDirectory() as td:
-        jobs = [(" ".join(f"-D {d}" for d in defines), expect, defines, SCAD) for defines, expect in PLANTED]
-        for i, (label, expect, changes) in enumerate(BUILT_WRONG):
+    with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(6) as pool:
+        def failing(job):
+            i, (_, expect, defines, changes) = job
             text = source
             for old, new in changes:
                 if old not in text:
                     raise SystemExit(f"the self-test no longer finds its place in spacer.scad: {old}")
                 text = text.replace(old, new)
-            path = pathlib.Path(td) / f"wrong{i}.scad"
+            path = pathlib.Path(td) / f"planted{i}.scad"
             path.write_text(text)
-            jobs.append((label, expect, [], path))
-        with ThreadPoolExecutor(6) as pool:
-            failed = list(pool.map(lambda job: {n for n, ok, _ in rows(job[2], job[3], thin_walls=job[1] == "wall") if not ok}, jobs))
-            asis = pool.submit(rows, []).result()
-    missed = 0
-    for (label, expect, _, _), found in zip(jobs, failed):
-        missed += expect not in found
-        print(f"  {'caught' if expect in found else 'MISSED'}  {label}: '{expect}' must fail")
-    for label, bad in (("the part as it is passes every row", [n for n, ok, _ in asis if not ok]),
-                       ("the shared checks are as released", mesh_check.edited())):
-        missed += bool(bad)
-        print(f"  {'WRONG ' if bad else 'right '}  {label}" + (f": {', '.join(bad)}" if bad else ""))
-    print(f"self-test: {len(jobs)} planted faults, 2 right cases, {missed} wrong")
-    return missed == 0
+            return [n for n, ok, _ in rows(defines, path, thin_walls=expect == "wall") if not ok]
+
+        planted = pool.map(failing, enumerate(PLANTED))
+        right = pool.map(lambda d: [f"{n} ({why})" for n, ok, why in rows(d) if not ok], [[], *RIGHT])
+        wrong = 0
+        for (label, expect, _, _), found in zip(PLANTED, planted):
+            wrong += expect not in found
+            print(f"  {'caught' if expect in found else 'MISSED'}  {expect:12s} {label}")
+        for defines, found in zip([[], *RIGHT], right):
+            wrong += bool(found)
+            print(f"  {'WRONG ' if found else 'passes'}  {' '.join(f'-D {d}' for d in defines) or 'the part as it is'}" + (f": {'; '.join(found)}" if found else ""))
+    print(f"self-test: {len(PLANTED)} planted faults, {len(RIGHT) + 1} right parts, {wrong} wrong")
+    return wrong == 0
 
 
 def main(argv):
     if "--selftest" in argv:
         return 0 if selftest() else 1
-    defines = [argv[i + 1] for i, a in enumerate(argv) if a == "-D"]
-    rs = rows(defines)
+    rs = rows([argv[i + 1] for i, a in enumerate(argv) if a == "-D"])
     for name, ok, detail in rs:
         print(f"  {'PASS' if ok else 'FAIL'}  {name:12s} {detail}")
     bad = [n for n, ok, _ in rs if not ok]

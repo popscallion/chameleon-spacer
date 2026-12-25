@@ -24,7 +24,7 @@ def view(job):
     out, size = pathlib.Path(folder) / f"{n}.png", (2 * W * back, 2 * H * back)
     subprocess.run(["openscad", "-o", str(out), "-D", f"BOARDS={boards}", f"--imgsize={size[0]},{size[1]}",
                     f"--projection={projection}", f"--camera={camera},{distance * back}", "--colorscheme=Tomorrow",
-                    str(ROOT / "tools" / "views.scad")], check=True, capture_output=True)
+                    str(ROOT / "tools" / "views.scad")], check=True, stdout=subprocess.DEVNULL)
     x, y = size[0] // 2, size[1] // 2
     return Image.open(out).convert("RGB").crop((x - W, y - H, x + W, y + H)).resize((W, H), Image.LANCZOS)
 

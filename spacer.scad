@@ -91,26 +91,21 @@ HOLE_D = 2.5;
 /* [Flush end] */
 // Past the board's outline the part is as thick as the whole stack, so its faces run flush with the boards' outer
 // faces (the main board's domed overlay stands proud of it). It stays LIP_CLEAR off the board's edge, and
-// where the round end meets the board's sides the raised part stops before it gets thin (lip_region, below).
+// where the round end meets the board's sides the raised part fades out (BLEND_DEG).
 LIP = true;
 LIP_ABOVE = 1.0;      // = the antenna board's thickness (CALIPER)
 LIP_BELOW = 1.0;      // = the main board's thickness (taken as the antenna board's: not measurable through its overlay)
 LIP_CLEAR = 0.2;      // a side, ESTIMATE for a print
 LIP_MIN = 0.8;        // a printable wall (two 0.4 mm lines)
 EDGE_R = 2.55;        // rounds the end's outer edge, top and bottom: half the stack's 5.1 mm, a full round
-BLEND = "fade";       // how the end's round meets the boards' square sides:
-                      //   "none"    the round is EDGE_R all along, and the raised part stops square at its tips
-                      //   "fade"    toward each side the raised part's height eases to nothing and the round with it,
-                      //             so the end runs down into the spacer's band between the boards
-                      //   "square"  the end stays flush with both boards, and its round shrinks to square where it
-                      //             meets their square sides
-BLEND_DEG = 60;       // the blend runs over this much of the end arc from each side (of 180 degrees)
+BLEND_DEG = 60;       // toward each side the raised part's height eases to nothing and its round with it, over this much of
+                      // the end arc (of 180 degrees), so the end runs down into the spacer's band between the boards
 HOLE_CHAMFER = 0.5;   // 45-degree chamfer on both mouths of the lanyard hole
 CHAMFER_INSET = 0.1;  // each chamfer cone starts this far inside the hole's wall: a cone meeting the hole in one
                       // exact circle left edges shared by four and six faces (found 2026-12-10)
 
 /* [Output] */
-PRINT_ORIENTATION = false;   // true: flip so the flat antenna-side face lies on the bed; the antenna-side face then needs supports
+PRINT_ORIENTATION = false;   // true: turned over, the end's top face on the bed; the antenna-side face then needs supports
 
 module rounded_rect(x0, y0, x1, y1, r) {
     hull() for (x = [x0 + r, x1 - r], y = [y0 + r, y1 - r]) translate([x, y]) circle(r = r);
@@ -133,10 +128,10 @@ module lanyard_hole() {
     translate([0, y - HOLE_GAP - HOLE_D / 2]) circle(d = HOLE_D);
 }
 
-// With a BLEND the sweep shapes the end's outer surface, so the end's outline is drawn 0.5 mm wider for it to trim:
+// The sweep shapes the end's outer surface, so the end's outline is drawn 0.5 mm wider for it to trim:
 // drawn exactly, the outline's wall and the sweep's coincided facet for facet.
 module footprint_for_end() {
-    if (TAB && LIP && BLEND != "none") union() {
+    if (TAB && LIP) union() {
         footprint();
         difference() { offset(r = 0.5) footprint(); offset(r = 0.01) board_outline(); }
     } else footprint();
@@ -207,31 +202,17 @@ module band() {
         difference() { footprint_for_end(); through_cuts(); relief_plan(LEVELS[i]); }
 }
 
-// The part's outline beyond the board's, clear of it. Where the round end meets the board's sides the raised part
-// narrows to nothing; it stops where it is LIP_MIN + EDGE_R wide, so the outer edge's round (EDGE_R) still leaves
-// LIP_MIN of flat on top and no feathered edge.
+// The part's outline beyond the board's, clear of it, without the slivers (under LIP_MIN) where the round end meets the
+// board's sides.
 // The hole is punched after the thin parts are cleaned away: cleaned with the hole already in it, the 1.0 mm strip
 // between the hole and the board's edge was taken for a sliver, leaving a keyhole slot from the hole to the seam.
-module lip_region() {   // with a BLEND the sweep shapes the tips, so only true slivers (under LIP_MIN) go
-    w = LIP_MIN + (EDGE_R > 0 && BLEND == "none" ? EDGE_R : 0);
+module lip_region() {
     difference() {
-        offset(r = w / 2) offset(r = -w / 2) difference() {
+        offset(r = LIP_MIN / 2) offset(r = -LIP_MIN / 2) difference() {
             footprint_for_end();
             offset(r = LIP_CLEAR) board_outline();
         }
         through_cuts();
-    }
-}
-
-// The whole stack's outline as a slab with its outer edges rounded EDGE_R, top and bottom. The footprint is convex
-// (the board's rounded rectangle and a hull that contains its far corners), so this Minkowski sum is exact and quick.
-// It stands 0.01 mm proud of the part top and bottom: a faceted sphere's first ring sits just under its pole, and
-// flush it left a 1 um ledge of zero-area faces on the end's flat faces.
-module rounded_slab() {
-    z0 = -LIP_BELOW - 0.01; h = LIP_BELOW + GAP + LIP_ABOVE + 0.02;
-    minkowski() {
-        translate([0, 0, z0 + EDGE_R]) linear_extrude(max(0.01, h - 2 * EDGE_R)) offset(delta = -EDGE_R) footprint();
-        sphere(r = EDGE_R);
     }
 }
 
@@ -244,8 +225,8 @@ function end_profile(a) =   // [rho, z] points of the cross-section at angle a, 
     let(sv = blend_s(a),
         // 0.01 proud of every face it could otherwise lie on (the end's flush faces, the band's faces): faces that
         // coincide leave zero-area triangles in the mesh
-        zt = (BLEND == "fade" ? GAP + LIP_ABOVE * sv : GAP + LIP_ABOVE) + 0.01,
-        zb = (BLEND == "fade" ? -LIP_BELOW * sv : -LIP_BELOW) - 0.01,
+        zt = GAP + LIP_ABOVE * sv + 0.01,
+        zb = -LIP_BELOW * sv - 0.01,
         // 0.25 at the least, and 0.02 short of a full round: closer points than 10 um collapse when a slicer merges them
         r = max(0.25, min(EDGE_R * sv, (zt - zb) / 2 - 0.02)),
         R = END_R, k = 16)
@@ -285,35 +266,25 @@ module spacer() {
         }
         hole_chamfers();
         // rounds only beyond the boards: between them the spacer's edge stays square under the boards' edges
-        if (TAB && LIP && BLEND != "none") difference() {
+        if (TAB && LIP) difference() {
             translate([0, 0, -LIP_BELOW - 1]) linear_extrude(LIP_BELOW + GAP + LIP_ABOVE + 2)
                 difference() { offset(delta = 1.5) footprint(); board_outline(); }
             end_sweep();
         }
-        if (TAB && LIP && EDGE_R > 0 && BLEND == "none") difference() {
-            translate([0, 0, -LIP_BELOW - 1]) linear_extrude(LIP_BELOW + GAP + LIP_ABOVE + 2)
-                difference() { offset(delta = 1) footprint(); offset(r = LIP_CLEAR) board_outline(); }
-            rounded_slab();
-        }
     }
 }
 
-// Numbers the check reads (tools/check.py); keep them in step with the parameters above.
+// Numbers the check reads (tools/check.py): what the part must make room for, as measured, and what it was built to.
 echo(str("CHECK GAP=", GAP, " USB_H=", USB_H, " POST_H=", POST_H, " BOARD_T=", BOARD_T, " SCREW_L=", SCREW_L,
          " POST_D=", POST_D, " BATTERY_X=", BATTERY[0], " BATTERY_Y=", BATTERY[1], " BATTERY_Z=", BATTERY[2],
-         " SWITCH_POCKET_DEPTH=", SWITCH_POCKET_DEPTH, " BRIDGE_RELIEF_DEPTH=", BRIDGE_RELIEF_DEPTH,
-         " FRONT_PADS_DEPTH=", FRONT_PADS_DEPTH, " FAR_RELIEF_DEPTH=", FAR_RELIEF_DEPTH, " USB_X=", USB_X, " USB_W=", USB_W, " USB_D=", USB_D, " WINDOW_Y0=", WINDOW_Y0,
-         " WINDOW_Y1=", WINDOW_Y1, " BOARD_W=", BOARD_W, " BOARD_L=", BOARD_L, " BOARD_R=", BOARD_R, " TAB_LEN=", (TAB ? TAB_LEN : 0),
-         " LIP=", (TAB && LIP ? 1 : 0), " LIP_ABOVE=", LIP_ABOVE, " LIP_BELOW=", LIP_BELOW, " LIP_CLEAR=", LIP_CLEAR));
+         " USB_X=", USB_X, " USB_W=", USB_W, " USB_D=", USB_D, " WINDOW_Y0=", WINDOW_Y0,
+         " END=", (TAB ? TAB_LEN : 0), " LIP=", (TAB && LIP ? 1 : 0), " HOLE_D=", HOLE_D, " HOLE_Y=", -BOARD_L - HOLE_GAP - HOLE_D / 2));
 
-// SLICE selects a 2D section for the check: 0 = the solid; 1 = the main-board face; 2 = mid-height; 3 = the antenna
-// face; 4 = halfway up the end's raised part, beside the antenna board; 5 = halfway down it, beside the main board.
-// 6 and 7 = 0.3 mm above and below the boards' inner faces, beside them (where the end's raised part starts).
+// SLICE draws one 2D section, for tools/map.py: 0 = the solid; 1 = the main-board face; 2 = the antenna face.
 SLICE = 0;
 if (SLICE == 0) {
-    // print orientation: the end's top face on the bed; the antenna-side face then needs supports LIP_ABOVE high
-    if (PRINT_ORIENTATION) translate([0, 0, GAP + (TAB && LIP ? LIP_ABOVE : 0)]) mirror([0, 0, 1]) spacer(); else spacer();
+    // Print orientation is the part turned over, never mirrored: it is not the same left and right.
+    if (PRINT_ORIENTATION) translate([0, 0, GAP + (TAB && LIP ? LIP_ABOVE : 0)]) rotate([0, 180, 0]) spacer(); else spacer();
 } else if (SLICE > 0) {   // a negative SLICE draws nothing (for files that include this one)
-    z = SLICE == 1 ? 0.05 : SLICE == 2 ? GAP / 2 : SLICE == 3 ? GAP - 0.05 : SLICE == 4 ? GAP + LIP_ABOVE / 2 : SLICE == 5 ? -LIP_BELOW / 2 : SLICE == 6 ? GAP + 0.3 : -0.3;
-    projection(cut = true) translate([0, 0, -z]) spacer();
+    projection(cut = true) translate([0, 0, SLICE == 1 ? -0.05 : 0.05 - GAP]) spacer();
 }

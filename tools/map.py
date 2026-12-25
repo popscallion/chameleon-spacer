@@ -2,14 +2,31 @@
 
 Run:  uv run --python 3.12 --with shapely==2.1.2 --with scipy==1.18.1 python tools/map.py   (needs rsvg-convert)
 """
-import pathlib, subprocess, tempfile, sys
+import pathlib, re, subprocess, sys, tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import check  # noqa: E402
-from shapely.geometry import box, Point
+from shapely.geometry import Point, Polygon, box
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-p, s, _, _ = check.build([])
 K = check.KEEP
+
+
+def section(n):
+    """One of spacer.scad's 2D sections. OpenSCAD's SVG is one <path> of absolute M/L/z rings, y down; rings nest."""
+    with tempfile.TemporaryDirectory() as td:
+        out = pathlib.Path(td) / "section.svg"
+        check.openscad([f"SLICE={n}"], out)
+        text = out.read_text()
+    shape = Polygon()
+    for ring in re.split(r"[zZ]", " ".join(re.findall(r'd="([^"]+)"', text))):
+        pts = [(float(x), -float(y)) for x, y in re.findall(r"(-?[\d.]+)[ ,](-?[\d.]+)", ring)]
+        if len(pts) >= 3:
+            shape = shape.symmetric_difference(Polygon(pts).buffer(0))
+    return shape
+
+
+p, _ = check.build()
+s = {"bottom": section(1), "top": section(2)}
 S = 20  # px per mm
 X0, Y1 = -14, 2
 W, H = 28 * S, 52 * S
