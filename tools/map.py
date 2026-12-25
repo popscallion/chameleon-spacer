@@ -31,16 +31,17 @@ for c in K["inner_face_pad_clusters"]:
     parts.append(f'<path d="{path(box(c["x0"], c["y0"], c["x1"], c["y1"]))}" fill="#e8a33a" stroke="#a0640a"/>')
 for h in K["post_holes"]:
     parts.append(f'<path d="{path(Point(h["x"], h["y"]).buffer(p["POST_D"] / 2))}" fill="#c9a227" stroke="#7a5c00"/>')
-usb = box(p["USB_X"] - p["USB_W"] / 2, -7.35, p["USB_X"] + p["USB_W"] / 2, 0.5)
+usb = box(p["USB_X"] - p["USB_W"] / 2, -p["USB_D"], p["USB_X"] + p["USB_W"] / 2, 0.5)
 parts.append(f'<path d="{path(usb)}" fill="none" stroke="#b00" stroke-width="2"/>')
 y0 = p["WINDOW_Y0"] - 0.3
-parts.append(f'<path d="{path(box(-10, y0 - 20, 10, y0))}" fill="none" stroke="#2a2" stroke-width="2" stroke-dasharray="8 4"/>')
+parts.append(f'<path d="{path(box(-p["BATTERY_X"] / 2, y0 - p["BATTERY_Y"], p["BATTERY_X"] / 2, y0))}" fill="none" stroke="#2a2" stroke-width="2" stroke-dasharray="8 4"/>')
 legend = ["main-board face of the spacer (solid blue)", "relieved / antenna face only (pale blue)",
           "component pads on the main board (orange)", "posts (gold)", "USB-C body (red)", "20 x 20 cell (green dashes)"]
 for i, t in enumerate(legend):
     parts.append(f'<text x="10" y="{H - 10 - 22 * (len(legend) - 1 - i)}" font-family="Helvetica" font-size="16">{t}</text>')
 svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}">{"".join(parts)}</svg>'
-with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False) as f:
+with tempfile.NamedTemporaryFile("w", suffix=".svg") as f:
     f.write(svg)
-subprocess.run(["rsvg-convert", f.name, "-o", str(ROOT / "docs" / "clearance-map.png")], check=True)
+    f.flush()
+    subprocess.run(["rsvg-convert", f.name, "-o", str(ROOT / "docs" / "clearance-map.png")], check=True)
 print("docs/clearance-map.png")

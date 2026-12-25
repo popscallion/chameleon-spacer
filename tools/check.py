@@ -148,7 +148,7 @@ def rows(defines):
     row("posts", worst >= POST_CLEAR - 1e-6, f"least clearance {worst:.2f} mm (need {POST_CLEAR})")
 
     # usb: notch vs body footprint, and height vs gap
-    usb = box(p["USB_X"] - p["USB_W"] / 2, -7.35, p["USB_X"] + p["USB_W"] / 2, 0.5)
+    usb = box(p["USB_X"] - p["USB_W"] / 2, -p["USB_D"], p["USB_X"] + p["USB_W"] / 2, 0.5)
     d = min(sh.distance(usb) if not sh.intersects(usb) else -1.0 for sh in s.values())
     row("usb", d >= USB_BODY_CLEAR - 1e-6 and p["GAP"] - p["USB_H"] >= USB_TOP_CLEAR - 1e-6,
         f"notch clears the body by {d:.2f} mm (need {USB_BODY_CLEAR}); socket {p['USB_H']} under a {p['GAP']} gap "

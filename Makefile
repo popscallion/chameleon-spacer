@@ -13,8 +13,9 @@ out/spacer.3mf: spacer.scad
 	openscad -o $@ $<
 
 step: out/spacer.stl
+	rm -f out/spacer.step out/spacer.step.zip
 	$(UV) --with cadquery-ocp==7.9.3.1.1 python -I tools/to_step.py
-	cd out && rm -f spacer.step.zip && zip -q -9 spacer.step.zip spacer.step
+	cd out && zip -q -9 spacer.step.zip spacer.step
 
 docs/clearance-map.png: spacer.scad board/keepouts.json tools/map.py tools/check.py
 	$(UV) $(SHAPELY) python -I tools/map.py

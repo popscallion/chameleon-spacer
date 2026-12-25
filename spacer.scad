@@ -18,7 +18,7 @@
 // Build: openscad -o out/spacer.stl spacer.scad   (or `make`)
 // Check: uv run ... python tools/check.py          (or `make check`; see README)
 
-// Facets: 1 degree, or 0.1 mm, whichever is finer. The 12.15 mm end arc gets 360 facets, each 0.0005 mm off the
+// Facets: 1 degree, or 0.1 mm, whichever is coarser. The 12.15 mm end arc gets 360 facets, each 0.0005 mm off the
 // true arc; at the 64 segments used before, each was 1.2 mm wide and showed in renders.
 $fa = 1;
 $fs = 0.1;
@@ -48,7 +48,8 @@ SWITCH_POCKET_DEPTH = 2.0;    // ESTIMATE: the switch body's height is not measu
 /* [USB-C] */
 USB_X = 0.05;         // socket centre line, GERBER (its shell slots sit at x -4.27 and 4.37)
 USB_W = 8.94;         // body width, DATASHEET (HRO TYPE-C-31-M-12 matches the footprint)
-USB_NOTCH_DEPTH = 8.0;   // notch reaches y = -8.0: the body is 7.35 deep (DATASHEET) and its pads start at y -7.05 (GERBER)
+USB_D = 7.35;         // body depth, DATASHEET
+USB_NOTCH_DEPTH = 8.0;   // notch reaches y = -8.0: the body ends at -7.35 and its pads start at y -7.05 (GERBER)
 USB_CLEAR = 0.3;      // a side, ESTIMATE
 BRIDGE_RELIEF_TO = -12.8;   // relief behind the socket, over its pads and two parts at y -11.35..-12.35 (GERBER)
 BRIDGE_RELIEF_DEPTH = 1.5;  // ESTIMATE: solder and small passives; leaves a 1.6 mm bridge between the ears
@@ -78,36 +79,13 @@ FAR_RELIEF_DEPTH = 1.5;   // ESTIMATE: the tallest looks like an SC-70-6 (1.0 mm
 OPEN_THIN_WALLS = true;
 
 /* [Lanyard end] */
-// STYLE picks the far end's outline; HOLE picks the hole in it. The sketches in docs/lanyard/ show each.
-//   STYLE "chamfer"  the original's: a chamfered tab (TAB_LEN, TAB_CHAMFER)
-//   STYLE "plinth"   the board's outline carried on past its far end by TAB_LEN, its corners the board's 5.8 mm
-//   STYLE "tongue"   a centred tongue TONGUE_W wide, its corners 5.8 mm (fully round when TONGUE_W is 11.6),
-//                    joined to the board's end by FILLET_R
-//   STYLE "lug"      one far corner drawn out into an eyelet, centred LUG_AT, radius LUG_R (set TAB_LEN to its reach)
-//   STYLE "hull"     the board's two far corner arcs and an end arc END_R on the centre line, joined by their
-//                    common tangents: the outline runs on from the board's corners with no step or kink
-//   HOLE "slot"      a stadium SLOT[0] long, SLOT[1] wide, its centre SLOT_Y past the board's edge
-//   HOLE "follow"    the outline offset in by WALL, stopped HOLE_GAP short of the board's edge: an even wall
-//   HOLE "round"     a round hole HOLE_D across, centred on the end's own arc (the tongue's or the lug's)
-//   HOLE "corners"   two round holes HOLE_D across, each centred on one of the plinth's corner arcs
-//   HOLE "centre"    a round hole HOLE_D across on the centre line, HOLE_GAP clear of the board's edge
 // The chosen end: a full-width round end flowing out of the board's corners, a centred 2.5 mm hole, and the part
 // past the board's outline thickened to sit flush with both boards' outer faces (LIP_*, below).
 TAB = true;
-STYLE = "hull";
-HOLE = "centre";
-TAB_LEN = 7.0;        // past the board's far edge: the hole's 2.45 mm plus a 3.3 mm ligament, rounded up
-TAB_CHAMFER = 4.0;
-TONGUE_W = 11.6;
+TAB_LEN = 7.0;        // past the board's far edge: the hole's center 2.45 mm out, its radius 1.25, and a 3.3 mm ligament
 FILLET_R = 2.0;       // concave rounds where the end meets the board
-LUG_AT = [9.0, -43.0];
-LUG_R = 3.6;
-END_R = 12.15;        // STYLE "hull": the end arc's radius (its centre is TAB_LEN - END_R past the board's edge)
-SLOT = [10.0, 2.6];   // slot for a split ring or cord
-SLOT_Y = 3.2;         // slot centre past the board edge
-WALL = 2.5;           // ESTIMATE: a PETG wall that takes a split ring's pull
+END_R = 12.15;        // the end arc's radius (its centre is TAB_LEN - END_R past the board's edge)
 HOLE_GAP = 1.2;       // between the board's edge and the hole, so the boards never overhang it
-HOLE_R = 1.0;         // rounds the hole's corners where it is stopped short of the board
 HOLE_D = 2.5;
 
 /* [Flush end] */
@@ -120,7 +98,7 @@ LIP_BELOW = 1.0;      // = the main board's thickness (taken as the antenna boar
 LIP_CLEAR = 0.2;      // a side, ESTIMATE for a print
 LIP_MIN = 0.8;        // a printable wall (two 0.4 mm lines)
 EDGE_R = 2.55;        // rounds the end's outer edge, top and bottom: half the stack's 5.1 mm, a full round
-BLEND = "fade";       // how the end's round meets the boards' square sides, for STYLE "hull" (the end arc a circle):
+BLEND = "fade";       // how the end's round meets the boards' square sides:
                       //   "none"    the round is EDGE_R all along, and the raised part stops square at its tips
                       //   "fade"    toward each side the raised part's height eases to nothing and the round with it,
                       //             so the end runs down into the spacer's band between the boards
@@ -132,7 +110,7 @@ CHAMFER_INSET = 0.1;  // each chamfer cone starts this far inside the hole's wal
                       // exact circle left edges shared by four and six faces (found 2026-12-10)
 
 /* [Output] */
-PRINT_ORIENTATION = false;   // true: flip so the flat antenna-side face lies on the bed (no supports)
+PRINT_ORIENTATION = false;   // true: flip so the flat antenna-side face lies on the bed; the antenna-side face then needs supports
 
 module rounded_rect(x0, y0, x1, y1, r) {
     hull() for (x = [x0 + r, x1 - r], y = [y0 + r, y1 - r]) translate([x, y]) circle(r = r);
@@ -144,39 +122,15 @@ module board_outline() {
 
 module end_shape() {   // the far end's outline, beyond and overlapping the board's end
     y = -BOARD_L;
-    if (STYLE == "chamfer") hull() {
-        translate([-BOARD_W / 2, y + BOARD_R]) square([BOARD_W, 0.01]);
-        translate([-BOARD_W / 2 + TAB_CHAMFER, y - TAB_LEN]) square([BOARD_W - 2 * TAB_CHAMFER, 0.01]);
-        for (s = [-1, 1]) translate([s * (BOARD_W / 2 - 0.01), y - TAB_LEN + TAB_CHAMFER]) square([0.01, 0.01], center = true);
-    }
-    if (STYLE == "hull") hull() {
+    hull() {
         for (sx = [-1, 1]) translate([sx * (BOARD_W / 2 - BOARD_R), y + BOARD_R]) circle(r = BOARD_R);
         translate([0, y - TAB_LEN + END_R]) circle(r = END_R);
     }
-    if (STYLE == "plinth") rounded_rect(-BOARD_W / 2, y - TAB_LEN, BOARD_W / 2, y + BOARD_R + 1, BOARD_R);
-    if (STYLE == "tongue") rounded_rect(-TONGUE_W / 2, y - TAB_LEN, TONGUE_W / 2, y + BOARD_R, min(BOARD_R, TONGUE_W / 2));
-    if (STYLE == "lug") hull() {   // the board's own corner arc, drawn out to the eyelet
-        translate(LUG_AT) circle(r = LUG_R);
-        translate([sign(LUG_AT[0]) * (BOARD_W / 2 - BOARD_R), y + BOARD_R]) circle(r = BOARD_R);
-    }
-}
-
-module end_arc_centre() {   // where HOLE "round" goes: the centre of the end's own arc
-    y = -BOARD_L;
-    if (STYLE == "lug") translate(LUG_AT) children();
-    else translate([0, y - TAB_LEN + (STYLE == "hull" ? END_R : min(BOARD_R, TONGUE_W / 2))]) children();
 }
 
 module lanyard_hole() {
     y = -BOARD_L;
-    if (HOLE == "slot") translate([0, y - SLOT_Y]) hull() for (s = [-1, 1]) translate([s * (SLOT[0] - SLOT[1]) / 2, 0]) circle(d = SLOT[1]);
-    if (HOLE == "follow") offset(r = HOLE_R) offset(delta = -HOLE_R) intersection() {
-        offset(delta = -WALL) end_shape();
-        translate([-BOARD_W, y - TAB_LEN - 1]) square([2 * BOARD_W, TAB_LEN + 1 - HOLE_GAP]);
-    }
-    if (HOLE == "round") end_arc_centre() circle(d = HOLE_D);
-    if (HOLE == "centre") translate([0, y - HOLE_GAP - HOLE_D / 2]) circle(d = HOLE_D);
-    if (HOLE == "corners") for (s = [-1, 1]) translate([s * (BOARD_W / 2 - BOARD_R), y - TAB_LEN + BOARD_R]) circle(d = HOLE_D);
+    translate([0, y - HOLE_GAP - HOLE_D / 2]) circle(d = HOLE_D);
 }
 
 // With a BLEND the sweep shapes the end's outer surface, so the end's outline is drawn 0.5 mm wider for it to trim:
@@ -313,7 +267,7 @@ module end_sweep() {
 }
 
 module hole_chamfers() {
-    if (HOLE == "centre" && HOLE_CHAMFER > 0) {
+    if (HOLE_CHAMFER > 0) {
         c = HOLE_CHAMFER; y = -BOARD_L - HOLE_GAP - HOLE_D / 2;
         top = GAP + (LIP ? LIP_ABOVE : 0); bottom = LIP ? -LIP_BELOW : 0;
         e = CHAMFER_INSET;
@@ -348,10 +302,9 @@ module spacer() {
 echo(str("CHECK GAP=", GAP, " USB_H=", USB_H, " POST_H=", POST_H, " BOARD_T=", BOARD_T, " SCREW_L=", SCREW_L,
          " POST_D=", POST_D, " BATTERY_X=", BATTERY[0], " BATTERY_Y=", BATTERY[1], " BATTERY_Z=", BATTERY[2],
          " SWITCH_POCKET_DEPTH=", SWITCH_POCKET_DEPTH, " BRIDGE_RELIEF_DEPTH=", BRIDGE_RELIEF_DEPTH,
-         " FRONT_PADS_DEPTH=", FRONT_PADS_DEPTH, " FAR_RELIEF_DEPTH=", FAR_RELIEF_DEPTH, " USB_X=", USB_X, " USB_W=", USB_W, " WINDOW_Y0=", WINDOW_Y0,
+         " FRONT_PADS_DEPTH=", FRONT_PADS_DEPTH, " FAR_RELIEF_DEPTH=", FAR_RELIEF_DEPTH, " USB_X=", USB_X, " USB_W=", USB_W, " USB_D=", USB_D, " WINDOW_Y0=", WINDOW_Y0,
          " WINDOW_Y1=", WINDOW_Y1, " BOARD_W=", BOARD_W, " BOARD_L=", BOARD_L, " BOARD_R=", BOARD_R, " TAB_LEN=", (TAB ? TAB_LEN : 0),
-         " LIP=", (TAB && LIP ? 1 : 0), " LIP_ABOVE=", LIP_ABOVE, " LIP_BELOW=", LIP_BELOW, " LIP_CLEAR=", LIP_CLEAR,
-         " LIP_MIN=", LIP_MIN, " EDGE_R=", EDGE_R, " BLEND_FADE=", (BLEND == "fade" ? 1 : 0), " HOLE_CHAMFER=", HOLE_CHAMFER));
+         " LIP=", (TAB && LIP ? 1 : 0), " LIP_ABOVE=", LIP_ABOVE, " LIP_BELOW=", LIP_BELOW, " LIP_CLEAR=", LIP_CLEAR));
 
 // SLICE selects a 2D section for the check: 0 = the solid; 1 = the main-board face; 2 = mid-height; 3 = the antenna
 // face; 4 = halfway up the end's raised part, beside the antenna board; 5 = halfway down it, beside the main board.
