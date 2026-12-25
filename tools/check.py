@@ -6,8 +6,8 @@ make room for is a space of its own size and height, at its own place; no point 
 
   boards       nothing of the part stands in either board's place, or nearer than 0.15 mm to its edge, and each board rests on
                flat ground beside all four posts, the two faces as far apart as spacer.scad takes them to be
-  contact      nothing touches a component on the main board: 1.0 mm of height over each pad cluster (grown 0.25 mm a side),
-               2.0 mm over the switches
+  contact      nothing touches a component on the main board: 1.0 mm of height over each pad cluster (grown 0.25 mm a side) and
+               over the body between them, 2.0 mm over the switches
   posts        each post, and the screw above it, passes its hole with 0.2 mm or more to spare, all the way through
   buttons      each switch's stem passes, with 0.2 mm or more to spare
   usb          the notch clears the socket's body by 0.2 mm or more over its whole height, and the socket clears the antenna
@@ -17,11 +17,12 @@ make room for is a space of its own size and height, at its own place; no point 
   screw        the screw's tip stays inside the main board (not through its outer face), with 2.5 mm or more of thread
                in the post
   outline      the part stays within the board's outline (grown 0.05 mm) but for the lanyard end
-  end          where the end is thickened its faces lie flush with both boards' outer faces, and the lanyard hole is open from
-               one to the other with material all round it
+  whole        the two rails beside the cell, the bridge behind the socket, the bar at the far end and the end itself are there
+  end          where the end is thickened its faces lie flush with both boards' outer faces on both sides of the hole and nothing
+               stands proud of them, and the lanyard hole is open from one to the other with material all round it
   wall         no wall or roof is thinner than 0.8 mm (two 0.4 mm lines), whichever way it lies (tools/walls.py)
   mesh         the part is one closed piece, as written and as a slicer reads it (tools/mesh_check.py)
-  files        out/spacer.stl is this part, and out/spacer-print.stl is this part turned over (not mirrored)
+  files        out/spacer.stl and out/spacer.3mf are this part, and out/spacer-print.stl is this part turned over (not mirrored)
 
 Run:   uv run --python 3.12 --with scipy==1.18.1 python tools/check.py [-D NAME=VALUE ...]
 Self-test (plants faults and expects each to fail):  ... python tools/check.py --selftest
@@ -33,6 +34,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -50,6 +52,8 @@ KEEP = json.loads((ROOT / "board" / "keepouts.json").read_text())
 OUTLINE = [KEEP["outline_main"][k] for k in ("x0", "y0", "x1", "y1")]
 BOARD_R = 5.8          # mm: the outline's corners (GERBER)
 STEMS = [(-7.8, -10.2), (7.8, -10.2)]   # the switches' centers (GERBER: the middle of each one's four pads)
+SWITCH = (4.6, 7.5)    # a switch over its four pads (GERBER)
+SC70 = (0, -36.07, 2.7, 1.7)   # the far end's six-legged part over its two rows of pads: its middle and size (GERBER)
 STEM_D = 2.2           # the antenna board's hole for a stem, so no stem is wider (GERBER)
 SWITCH_H = 2.0         # ESTIMATE: the switch bodies' height
 PART_H = 1.0           # the tallest of the other parts by its footprint, an SC-70-6 (DATASHEET)
@@ -72,7 +76,7 @@ THIN_SPOT = 1.5        # mm2, both sides together: the raised end runs out into 
                        # 1.2 mm2 and no more than 0.25 mm high, which prints as part of the surface it stands on
 SAME = 0.02            # a face this close to where it should be is there
 SEAT = 4.0             # mm2 of flat ground beside each post, for each board to rest on
-FLUSH = 20.0           # mm2 of flat face on each side of the end
+FLUSH = 7.0            # mm2 of flat face on each side of the end, to the left of the hole and to the right
 
 
 # --- Building and measuring. --------------------------------------------------------------------------------------------
@@ -148,13 +152,12 @@ def spaces(p):
     rows = {"boards": [Space(n, x0 - e, y0 - e, x1 + e, y1 + 1, *z, BOARD_R + e)
                        for n, z in (("the main board's place", (-p["BOARD_T"] - 1, -SAME)),
                                     ("the antenna board's place", (gap + SAME, gap + p["BOARD_T"] + 1)))]}
-    rows["contact"] = []
-    for i, c in enumerate(KEEP["inner_face_pad_clusters"]):
-        mid = np.array([c["x0"] + c["x1"], c["y0"] + c["y1"]]) / 2
-        switch = any(abs(mid[0] - x) < 2.5 and abs(mid[1] - y) < 4.0 for x, y in STEMS)
-        g = PAD_GROW
-        rows["contact"].append(Space(f"the {'switch' if switch else 'component'} at ({mid[0]:.1f}, {mid[1]:.1f})", c["x0"] - g, c["y0"] - g,
-                                     c["x1"] + g, c["y1"] + g, below, (SWITCH_H if switch else PART_H) - SAME))
+    g = PAD_GROW
+    bodies = [(f"the switch at ({x}, {y})", x, y, *SWITCH, SWITCH_H) for x, y in STEMS] + [("the far end's six-legged part", *SC70, PART_H)]
+    rows["contact"] = [Space(n, x - w / 2 - g, y - h / 2 - g, x + w / 2 + g, y + h / 2 + g, below, top - SAME) for n, x, y, w, h, top in bodies]
+    for c in KEEP["inner_face_pad_clusters"]:
+        rows["contact"].append(Space(f"the component at ({(c['x0'] + c['x1']) / 2:.1f}, {(c['y0'] + c['y1']) / 2:.1f})",
+                                     c["x0"] - g, c["y0"] - g, c["x1"] + g, c["y1"] + g, below, PART_H - SAME))
     rows["posts"] = [s for h in KEEP["post_holes"] for s in (
         Space.round(f"the post at ({h['x']:.1f}, {h['y']:.1f})", h["x"], h["y"], p["POST_D"] + 2 * POST_CLEAR, below, p["POST_H"]),
         Space.round(f"the screw at ({h['x']:.1f}, {h['y']:.1f})", h["x"], h["y"], SCREW_D + 2 * POST_CLEAR, p["POST_H"], gap + 0.5))]
@@ -176,13 +179,21 @@ def flat_area(tris, z, up, near=lambda xy: np.full(len(xy), True)):
     return share[near(pts[:, :2])].sum()
 
 
+def read_3mf(path):
+    """The triangles of a 3MF file with one object in it."""
+    with zipfile.ZipFile(path) as z:
+        text = z.read(next(n for n in z.namelist() if n.endswith(".model"))).decode()
+    number = lambda tag, *names: np.array([[re.search(rf'\b{n}="([^"]+)"', t).group(1) for n in names]
+                                           for t in re.findall(rf"<{tag}\b[^>]*>", text)], dtype=float)
+    return number("vertex", "x", "y", "z")[number("triangle", "v1", "v2", "v3").astype(int)]
+
+
 def same_shape(a, b):
-    """Whether two meshes are one shape at one place, however each is cut into triangles."""
-    (pa, _, aa), (pb, _, ab) = walls.sample(a, 0.2), walls.sample(b, 0.2)
+    """Whether two meshes are one shape at one place: the same corners, box and volume, whatever order they are written in."""
     box = lambda t: np.concatenate([t.reshape(-1, 3).min(0), t.reshape(-1, 3).max(0)])
     volume = lambda t: np.einsum("ij,ij->", t[:, 0], np.cross(t[:, 1], t[:, 2])) / 6
-    return (np.abs(box(a) - box(b)).max() < SAME and abs(volume(a) - volume(b)) < 0.5 and abs(aa.sum() - ab.sum()) < 1.0
-            and cKDTree(pb).query(pa)[0].max() < 0.3 and cKDTree(pa).query(pb)[0].max() < 0.3)
+    corners = lambda x, y: cKDTree(y.reshape(-1, 3)).query(x.reshape(-1, 3))[0].max()
+    return bool(np.abs(box(a) - box(b)).max() < SAME and abs(volume(a) - volume(b)) < 0.1 and max(corners(a, b), corners(b, a)) < SAME)
 
 
 # --- The rows. ----------------------------------------------------------------------------------------------------------
@@ -207,7 +218,7 @@ def rows(defines=(), scad=SCAD, thin_walls=True):
         poor += [f"{a:.1f} mm2 of flat ground for the {board} board beside the post at ({h['x']:.1f}, {h['y']:.1f}), wants {SEAT:g}"
                  for board, z, up in (("main", 0.0, False), ("antenna", gap, True)) if (a := flat_area(tris, z, up, beside)) < SEAT]
     row("boards", found(room["boards"]) + poor, f"both lie flat, {gap:g} mm apart")
-    row("contact", found(room["contact"]), f"clear of all {len(room['contact'])} pad clusters")
+    row("contact", found(room["contact"]), f"clear of all {len(KEEP['inner_face_pad_clusters'])} pad clusters and the bodies between them")
     row("posts", found(room["posts"]), f"{POST_CLEAR} mm or more round each post and screw")
     row("buttons", found(room["buttons"]), f"{STEM_CLEAR} mm or more round each stem")
     over = gap - p["USB_H"]
@@ -232,18 +243,34 @@ def rows(defines=(), scad=SCAD, thin_walls=True):
     row("outline", [f"the part stands out at ({pts[stray][0][0]:.1f}, {pts[stray][0][1]:.1f}, {pts[stray][0][2]:.1f})"] if stray.any() else [],
         "within the boards' outline but for the end")
 
+    middle = gap / 2
+    there = {"a rail beside the cell": [(s * 11.6, y, middle) for s in (-1, 1) for y in range(-34, -14, 2)],
+             "the bridge behind the socket": [(x, -10.5, gap - 0.4) for x in (-3, 0, 3)],
+             "the bar at the far end": [(x, y, gap - 0.4) for x in (-5, 0, 5) for y in (-37, -39)]}
+    if p["END"]:
+        there["the end"] = [(x, y0 - 0.6, middle) for x in (-8, -4, 0, 4, 8)] + [(x, y0 - p["END"] + 2, middle) for x in (-4, 0, 4)]
     if p["LIP"]:
-        beyond = lambda xy: xy[:, 1] < y0
-        areas = [flat_area(tris, z, up, beyond) for z, up in ((gap + thick, True), (-thick, False))]
-        faults = [f"{a:.1f} mm2 of the end is flush with the {n} board's outer face, wants {FLUSH:g}"
-                  for n, a in zip(("antenna", "main"), areas) if a < FLUSH]
+        there["the raised end"] = [(x, y0 - 1.5, z) for x in (-5, 5) for z in (0.15 - thick, gap + thick - 0.15)]
+    gone = [(n, at) for n, places in there.items() for at, ok in zip(places, solid_at(tris, places)) if not ok]
+    row("whole", [f"{n} is cut through at ({x:.1f}, {y:.1f}, {z:.1f})" for n, (x, y, z) in gone], "both rails, the bridge, the bar and the end")
+
+    if p["LIP"]:
+        areas, faults = [], []
+        for n, z, up in (("antenna", gap + thick, True), ("main", -thick, False)):
+            for side, sign in (("left", -1), ("right", 1)):
+                areas.append(flat_area(tris, z, up, lambda xy: (xy[:, 1] < y0) & (xy[:, 0] * sign > 0)))
+                if areas[-1] < FLUSH:
+                    faults.append(f"{areas[-1]:.1f} mm2 of the end's {side} side is flush with the {n} board's outer face, wants {FLUSH:g}")
+        low, high = tris[:, :, 2].min(), tris[:, :, 2].max()
+        if low < -thick - SAME or high > gap + thick + SAME:
+            faults.append(f"the part runs from {low:.2f} to {high:.2f}, past the boards' outer faces at {-thick:g} and {gap + thick:g}")
         faults += found([Space.round("the lanyard hole", 0, p["HOLE_Y"], p["HOLE_D"] - 0.05, -thick - 1, gap + thick + 1)])
         turn = np.radians(np.arange(0, 360, 5))
-        for z in (gap + thick / 2, gap / 2, -thick / 2):     # a slot from the hole to the seam would leave the ring open
+        for z in np.linspace(-thick / 2, gap + thick / 2, 18):   # a slot from the hole to the seam would leave the ring open
             ring = np.column_stack([(p["HOLE_D"] / 2 + 0.6) * np.cos(turn), p["HOLE_Y"] + (p["HOLE_D"] / 2 + 0.6) * np.sin(turn), np.full(72, z)])
             if not solid_at(tris, ring).all():
                 faults.append(f"no whole ring of material round the lanyard hole at height {z:.2f}")
-        row("end", faults, f"flush with both boards ({areas[0]:.0f} and {areas[1]:.0f} mm2), its hole open and ringed")
+        row("end", faults, f"flush with both boards ({min(areas):.0f} mm2 or more on each side), its hole open and ringed")
 
     if thin_walls:
         row("wall", walls.faults(tris, MIN_PRINT_WALL, spot=THIN_SPOT), f"no wall or roof under {MIN_PRINT_WALL} mm")
@@ -253,11 +280,12 @@ def rows(defines=(), scad=SCAD, thin_walls=True):
         turned = tris * (-1, 1, -1)                          # about its long axis; two signs change, so it is not mirrored
         turned = turned - (0, 0, turned[:, :, 2].min())
         faults = []
-        for name, want in (("spacer.stl", tris), ("spacer-print.stl", turned)):
+        for name, read, want in (("spacer.stl", mesh_check.read_stl, tris), ("spacer.3mf", read_3mf, tris),
+                                 ("spacer-print.stl", mesh_check.read_stl, turned)):
             path = ROOT / "out" / name
-            if not path.exists() or not same_shape(mesh_check.read_stl(path), want):
-                faults.append(f"out/{name} is missing, or not the part spacer.scad builds: make -B out/{name}")
-        row("files", faults, "out/spacer.stl is this part, out/spacer-print.stl the same turned over")
+            if not path.exists() or not same_shape(read(path), want):
+                faults.append(f"out/{name} is missing, or not the part spacer.scad builds here: make -B out/{name}")
+        row("files", faults, "out/spacer.stl and out/spacer.3mf are this part, out/spacer-print.stl the same turned over")
     return out
 
 
@@ -284,6 +312,11 @@ PLANTED = [   # what is wrong with the part, the row that must say so, the numbe
     ("too shallow a relief behind the socket", "contact", ["BRIDGE_RELIEF_DEPTH=0.5"], []),
     ("too shallow a relief beside the ears", "contact", ["FRONT_PADS_DEPTH=0.5"], []),
     ("too shallow a relief at the far end", "contact", ["FAR_RELIEF_DEPTH=0.5"], []),
+    ("a block in a switch's body, between its pads", "contact", [], add("translate([9.4, -12, 0.2]) cube([1, 3.6, 2.5]);")),
+    ("a rib through the six-legged part, between its pads", "contact", [], add("translate([-0.3, -38, 0]) cube([0.6, 4, 2]);")),
+    ("one rail cut through", "whole", [], cut("translate([-14, -26, -1]) cube([4, 2, 6]);")),
+    ("a relief that goes right through the bridge", "whole", ["BRIDGE_RELIEF_DEPTH=4"], []),
+    ("a relief that goes right through the far bar", "whole", ["FAR_RELIEF_DEPTH=4"], []),
     ("the part mirrored", "contact", [], around("mirror([1, 0, 0]) spacer0();")),
     ("post holes that grip", "posts", ["POST_HOLE_D=2.6"], []),
     ("a post hole blocked halfway up", "posts", [], add("translate([POSTS[0][0], POSTS[0][1], 1.7]) cylinder(d = 3.6, h = 1.2);")),
@@ -306,6 +339,9 @@ PLANTED = [   # what is wrong with the part, the row that must say so, the numbe
     ("the USB-C end cut off", "boards", [], cut("translate([-20, -14.5, -5]) cube([40, 20, 15]);")),
     ("the raised end 0.3 short of both boards' faces", "end", [],
      [("GAP + LIP_ABOVE * sv", "GAP + (LIP_ABOVE - 0.3) * sv"), ("-LIP_BELOW * sv", "-(LIP_BELOW - 0.3) * sv")]),
+    ("a pip standing proud of the end", "end", [], around("translate([5, -43, 4]) cylinder(d = 1.5, h = 2); spacer0();")),
+    ("the raised end gone on one side", "whole", [], cut("translate([3, -50, 3.1]) cube([12, 9, 3]);")),
+    ("a slot from the lanyard hole to the outside", "end", [], cut("translate([-0.5, -50, 2.0]) cube([1, 7.5, 0.9]);")),
     ("the lanyard hole plugged halfway", "end", [], add("translate([0, -42.9, 1.0]) cylinder(d = 3, h = 1.2);")),
     ("the lanyard hole broken into the seam", "end", ["HOLE_GAP=0.3"], []),
     ("a relief nearly through the part", "wall", ["FAR_RELIEF_DEPTH=2.5"], []),

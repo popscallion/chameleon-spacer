@@ -35,7 +35,7 @@ that gap is the USB-C socket, 3.0 mm (measured). This spacer is **3.1 mm**: 0.1 
   board's front overlay. Use machine screws: the posts are threaded.
 - **Screw heads.** The screw holes in the antenna board are 1.8 mm, on 3.0 mm pads, so a head narrower than about
   2.4 mm grips very little. Wafer (ultra-thin pan) heads are what to ask for: M1.6 × 5 screws are
-  sold with cross-drive heads 0.5 mm high and 3.0 mm across; an ordinary M1.6 head is about twice as high.
+  sold with cross-drive heads listed as 0.5 mm high and 3.0 mm across; an ordinary M1.6 head is about twice as high.
 - **The screws carry the antenna.** The two posts at the far end from the USB-C socket connect the antenna board's
   coil to the main board (schematic page 2: `P_LF_ANT_DRV`, `P_LF_ANT_RAW`); the two at the USB-C end carry nothing.
   The screw heads must bear on the antenna board's pads. Do not countersink the two far holes: a countersink cuts
@@ -80,7 +80,7 @@ frame sits between the two coils and needs ferrite shielding on the high-frequen
 | File | For |
 |---|---|
 | `out/spacer.stl` | the part as it sits in the device (main-board face down), binary STL, millimeters: for printing services and slicers |
-| `out/spacer-print.stl` | the same part turned over for a home printer: the far end's top face on the bed. **Copies from before 2026-12-26 were a mirror image** and land on three components; print this one instead |
+| `out/spacer-print.stl` | the same part turned over for a home printer: the far end's top face on the bed. **Copies downloaded before 2026-12-26 may be a mirror image** (corrected 2026-12-25), which lands on three components: print this one instead |
 | `out/spacer.3mf` | the part as it sits, 3MF (units carried in the file) |
 | `out/spacer.step` | `make step`: a STEP solid for machining services that take STEP only. It is faceted (the mesh's triangles sewn into one closed solid), about 60 MB (11 MB zipped as `out/spacer.step.zip`), so it is made on demand and not kept here |
 
@@ -93,29 +93,31 @@ make            # out/spacer.stl, out/spacer-print.stl, out/spacer.3mf
 make pictures   # the two pictures in docs/
 make step       # out/spacer.step (faceted, about 60 MB) and out/spacer.step.zip
 make check      # the spacer against the boards; non-zero exit on any failure
-make selftest   # plants 33 faults and expects the check to catch each; nine sound parts must pass
+make selftest   # plants 41 faults and expects the check to catch each; nine sound parts must pass
 make keepouts   # re-read board/keepouts.json from the Gerbers
 ```
 
 Needs [OpenSCAD](https://openscad.org) (a 2026 snapshot; the older 2021.01 is not tested, and its geometry engine takes
 a minute or more for each build) and [uv](https://docs.astral.sh/uv/); the pictures need `rsvg-convert` and a display.
 `tools/check.py` reads the part OpenSCAD builds, not the numbers it was built from. Everything the part must make room for
-is a space of its own size and height, taken from the boards' data, and nothing of the part may stand in it:
+is a space of its own size and height, taken from the boards' data and the measurements below, and nothing of the part may
+stand in it:
 
 | Row | Passes when |
 |---|---|
 | boards | nothing stands in either board's place or within 0.15 mm of its edge, and each board rests on flat ground beside all four posts, 3.1 mm apart |
-| contact | nothing touches a component on the main board: 1.0 mm of height over each pad cluster (grown 0.25 mm), 2.0 mm over the switches |
+| contact | nothing touches a component on the main board: 1.0 mm of height over each pad cluster (grown 0.25 mm) and the bodies between, 2.0 mm over the switches |
 | posts, buttons | each post, the screw above it and each switch's stem pass with 0.2 mm or more to spare, all the way through |
 | usb | the notch clears the socket's body by 0.2 mm; the socket clears the antenna board by 0.1 mm |
 | battery | a 20 × 20 mm cell, grown 0.2 mm a side, fits the window over its whole height |
 | posts_short | the posts stop 0.5 mm or more under the antenna board, so the spacer sets the gap |
 | screw | the screw's tip stays inside the main board, with 2.5 mm or more of thread engaged |
 | outline | the part stays within the board outline but for the far end |
-| end | the thickened end is flush with both boards' outer faces, and the lanyard hole is open and ringed with material |
+| whole | the two rails, the bridge behind the socket, the bar at the far end and the end itself are there, not cut through |
+| end | the thickened end is flush with both boards' outer faces, no higher, and the lanyard hole is open and ringed with material |
 | wall | no wall or roof is thinner than 0.8 mm (two 0.4 mm lines), whichever way it lies; a spot smaller than 1.5 mm², both sides together, is let pass (the raised end runs out in four such ridges, up to 0.25 mm high) |
 | mesh | the part is one closed piece, both as written and as a slicer reads it, with corners within 10 µm welded |
-| files | `out/spacer.stl` is this part, and `out/spacer-print.stl` is this part turned over, not mirrored |
+| files | `out/spacer.stl` and `out/spacer.3mf` are this part, and `out/spacer-print.stl` is this part turned over, not mirrored |
 
 It cannot say whether the estimates below are right: the first test print does.
 
