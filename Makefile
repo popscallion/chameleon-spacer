@@ -1,5 +1,5 @@
 UV := uv run -q --python 3.12
-SHAPELY := --with shapely==2.1.2
+LIBS := --with shapely==2.1.2 --with numpy==2.5.5 --with scipy==1.18.1
 
 all: out/spacer.stl out/spacer-print.stl out/spacer.3mf docs/clearance-map.png
 
@@ -18,13 +18,13 @@ step: out/spacer.stl
 	cd out && zip -q -9 spacer.step.zip spacer.step
 
 docs/clearance-map.png: spacer.scad board/keepouts.json tools/map.py tools/check.py
-	$(UV) $(SHAPELY) python -I tools/map.py
+	$(UV) $(LIBS) python -I tools/map.py
 
-check:
-	$(UV) $(SHAPELY) python -I tools/check.py
+check: out/spacer.stl
+	$(UV) $(LIBS) python -I tools/check.py
 
-selftest:
-	$(UV) $(SHAPELY) python -I tools/check.py --selftest
+selftest: out/spacer.stl
+	$(UV) $(LIBS) python -I tools/check.py --selftest
 
 keepouts:
 	$(UV) --with gerbonara==1.6.3 python -W ignore -I tools/keepouts.py

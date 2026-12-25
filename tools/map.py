@@ -1,14 +1,14 @@
 """Draw the main-board face of the built spacer over the components it must clear: docs/clearance-map.png.
 
-Run:  uv run --python 3.12 --with shapely==2.1.2 python tools/map.py   (needs rsvg-convert)
+Run:  uv run --python 3.12 --with shapely==2.1.2 --with scipy==1.18.1 python tools/map.py   (needs rsvg-convert)
 """
-import json, pathlib, subprocess, tempfile, sys
+import pathlib, subprocess, tempfile, sys
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import check  # noqa: E402
 from shapely.geometry import box, Point
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-p, s = check.build([])
+p, s, _, _ = check.build([])
 K = check.KEEP
 S = 20  # px per mm
 X0, Y1 = -14, 2

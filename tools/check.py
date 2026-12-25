@@ -1,6 +1,6 @@
 """Check the built spacer against the boards. Exits non-zero on any failure.
 
-It slices the part as OpenSCAD builds it (not a second drawing of it) and compares each slice with the
+It reads the part as OpenSCAD builds it (its mesh, and slices of it; not a second drawing of it) and compares it with the
 board data in board/keepouts.json (from the published Gerbers) and the stack's numbers, which spacer.scad
 echoes:
 
@@ -12,33 +12,38 @@ echoes:
   posts_short  the posts stop 0.5 mm or more below the antenna board, so the spacer, not the posts, sets the gap
   screw        the screw's tip stays inside the main board (not through its outer face), with 2.5 mm or more of thread
                in the post
-  roof         every relief leaves 0.8 mm or more of material above it
-  wall         between the boards, no wall in plan is narrower than 0.8 mm (two 0.4 mm lines) over more than 0.8 mm of
-               its length: at the main-board face, mid-height and the antenna face. A corner is not a wall: what it
-               loses to the same test is shorter than that unless it is sharper than about 50 degrees
-  mesh         the exported mesh is closed and clean once vertices within 10 um are merged (as a slicer does):
-               every edge is shared by exactly two faces, and no face collapses
+  wall         no wall or roof is thinner than 0.8 mm (two 0.4 mm lines), wherever it is and whichever way it lies
+               (tools/walls.py, on the built part)
+  mesh         the built part is one closed piece, as written and as a slicer reads it with corners within 10 um welded
+               (tools/mesh_check.py)
+  gap          the faces the boards rest on are as far apart as the numbers above take them to be
+  file         out/spacer.stl is the part spacer.scad builds now, not an older one
   outline      the part stays within the board's outline (grown 0.05 mm) but for the lanyard tab
   lip          where the end is thickened, its faces sit flush with both boards' outer faces, it stays 0.15 mm or
                more off the boards' edges at both levels, nothing stands over 0.3 mm proud where the end is narrower
                than 0.8 mm in plan, and material rings the
                lanyard hole at both levels (no slot from the hole to the seam)
 
-Run:   uv run --python 3.12 --with shapely==2.1.2 python tools/check.py [-D NAME=VALUE ...]
+Run:   uv run --python 3.12 --with shapely==2.1.2 --with scipy==1.18.1 python tools/check.py [-D NAME=VALUE ...]
 Self-test (plants faults and expects each to fail):  ... python tools/check.py --selftest
 """
 
 import json
-import math
 import pathlib
 import re
 import subprocess
 import sys
 import tempfile
-import warnings
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import mesh_check  # noqa: E402
+import walls  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCAD = ROOT / "spacer.scad"
@@ -52,19 +57,23 @@ BATTERY_GROW = 0.2
 POST_TOP_CLEAR = 0.5
 SCREW_TIP_MARGIN = 0.05
 SCREW_MIN_THREAD = 2.5
-MIN_ROOF = 0.8
 OUTLINE_GROW = 0.05
 SCREW_D = 1.6          # mm: the likely thread, M1.6 (an M1.4 does not hold in the posts)
 LIP_EDGE_CLEAR = 0.15  # mm: the raised end must not touch a board's edge (its design value is LIP_CLEAR, 0.2)
 MIN_PRINT_WALL = 0.8   # mm: two 0.4 mm lines; judged here, not taken from the part's own LIP_MIN
+SAME = 0.02            # mm: a face of the built part this close to its number is where it should be
 RAISED_LOW = 0.3       # mm: a raised part lower than this (1.5 layers) over thin ground is a bump, not a wall
 
 
-def openscad(defines, out, slice_):
-    args = ["openscad", "-o", str(out), "-D", f"SLICE={slice_}"]
+RUNNING = threading.Semaphore(8)   # OpenSCADs at once
+
+
+def openscad(defines, out, slice_, scad):
+    args = ["openscad", "-o", str(out), "-D", f"SLICE={slice_}"] + (["--export-format", "binstl"] if out.suffix == ".stl" else [])
     for d in defines:
         args += ["-D", d]
-    r = subprocess.run(args + [str(SCAD)], capture_output=True, text=True)
+    with RUNNING:
+        r = subprocess.run(args + [str(scad)], capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit(f"openscad failed ({r.returncode}): {' '.join(args[1:])}\n{r.stderr}{r.stdout}")
     return r.stderr
@@ -86,44 +95,36 @@ def svg_polygons(path):
     return shape
 
 
-def build(defines):
-    with tempfile.TemporaryDirectory() as td:
+SLICES = {"bottom": 1, "mid": 2, "top": 3, "lip_above": 4, "lip_below": 5, "low_above": 6, "low_below": 7}
+
+
+def build(defines, scad=SCAD):
+    """The numbers spacer.scad echoes, its slices, and the built part's STL as bytes and as triangles."""
+    with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(8) as pool:
         td = pathlib.Path(td)
-        log = openscad(defines, td / "solid.stl", 0)
-        mesh_edges = edge_use(td / "solid.stl")
-        slices = {}
-        for n, name in [(1, "bottom"), (2, "mid"), (3, "top"), (4, "lip_above"), (5, "lip_below"),
-                        (6, "low_above"), (7, "low_below")]:
-            openscad(defines, td / f"{name}.svg", n)
-            slices[name] = svg_polygons(td / f"{name}.svg")
+        solid = pool.submit(openscad, defines, td / "solid.stl", 0, scad)
+        for _ in pool.map(lambda n: openscad(defines, td / f"{n}.svg", SLICES[n], scad), SLICES):
+            pass
+        log = solid.result()
+        slices = {n: svg_polygons(td / f"{n}.svg") for n in SLICES}
+        stl, tris = (td / "solid.stl").read_bytes(), mesh_check.read_stl(td / "solid.stl")
     m = re.search(r'ECHO: "CHECK ([^"]+)"', log)
     if not m:
         raise SystemExit("spacer.scad did not echo its CHECK line")
-    nums = {k: float(v) for k, v in (kv.split("=") for kv in m.group(1).split())}
-    nums["_bad_edges"] = mesh_edges
-    return nums, slices
+    return {k: float(v) for k, v in (kv.split("=") for kv in m.group(1).split())}, slices, stl, tris
 
 
-def edge_use(stl, digits=5):
-    """Edges not shared by exactly two faces, once vertices closer than 10 um are merged, as a slicer merges them
-    (exact coordinates hide near-duplicate vertices that booleans leave where two cuts meet). A face that collapses
-    in the merge counts as one bad edge."""
-    from collections import Counter
-    verts = re.findall(r"vertex\s+(\S+)\s+(\S+)\s+(\S+)", stl.read_text())
-    key = lambda v: tuple(round(float(x), digits) + 0.0 for x in v)
-    use, collapsed = Counter(), 0
-    for i in range(0, len(verts) - 2, 3):
-        a, b, c = key(verts[i]), key(verts[i + 1]), key(verts[i + 2])
-        if len({a, b, c}) < 3:
-            collapsed += 1
-            continue
-        for e in ((a, b), (b, c), (c, a)):
-            use[tuple(sorted(e))] += 1
-    return sum(1 for n in use.values() if n != 2) + collapsed
+def seats(tris):
+    """How high the two faces are that the boards rest on, read from the part: the flat ground between the boards."""
+    n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    flat = np.abs(n[:, 2]) > 0.9999 * np.linalg.norm(n, axis=1)
+    z, between = tris[:, 0, 2], tris[:, :, 1].min(1) > -35.0       # nearer the socket than the raised end
+    return z[flat & between & (n[:, 2] < 0)].min(), z[flat & between & (n[:, 2] > 0)].max()
 
 
-def rows(defines):
-    p, s = build(defines)
+def rows(defines, scad=SCAD, thin_walls=True):
+    """Every row: (name, passes, detail). Looking for thin walls takes the longest, so it can be left out."""
+    p, s, stl, tris = build(defines, scad)
     out = []
 
     def row(name, ok, detail):
@@ -170,29 +171,19 @@ def rows(defines):
         f"{p['SCREW_L']} mm screw in a {stack:.2f} mm stack: tip {stack - p['SCREW_L']:.2f} mm inside the main board's outer "
         f"face (need {SCREW_TIP_MARGIN}), {thread:.2f} mm in the post and board (need {SCREW_MIN_THREAD})")
 
-    # roof: every relief is cut up from the main-board face, so what is left above it is the gap less its depth
-    depths = {k: v for k, v in p.items() if k.endswith("_DEPTH")}
-    thin = {k: round(p["GAP"] - v, 2) for k, v in depths.items() if p["GAP"] - v < MIN_ROOF - 1e-6}
-    row("roof", not thin, f"reliefs {', '.join(f'{k}={v}' for k, v in depths.items())}; thinnest roof "
-        f"{min(p['GAP'] - v for v in depths.values()):.2f} mm (need {MIN_ROOF})" + (f"; too thin: {thin}" if thin else ""))
+    if thin_walls:
+        thin = walls.faults(tris, MIN_PRINT_WALL)
+        row("wall", not thin, "; ".join(thin) or f"no wall or roof under {MIN_PRINT_WALL} mm")
+    broken = mesh_check.check_tris(tris)
+    row("mesh", not broken, "; ".join(broken) or "one closed piece")
 
-    # wall: what an opening by a printable wall takes away, in pieces; a piece longer than the wall is wide is a thin wall
-    w = MIN_PRINT_WALL - 0.02
-    thin_walls = []
-    for k in ("bottom", "mid", "top"):
-        lost = s[k].difference(s[k].buffer(-w / 2).buffer(w / 2))
-        for g in getattr(lost, "geoms", [lost]):
-            if g.area < 1e-3:
-                continue
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                xs, ys = g.minimum_rotated_rectangle.exterior.coords.xy
-            length = max(math.dist((xs[i], ys[i]), (xs[i + 1], ys[i + 1])) for i in range(len(xs) - 1))
-            if length > MIN_PRINT_WALL:
-                thin_walls.append(f"{k} ({g.centroid.x:.1f}, {g.centroid.y:.1f}) {length:.1f} mm long")
-    row("wall", not thin_walls, f"{len(thin_walls)} walls under {MIN_PRINT_WALL} mm" + (f": {'; '.join(thin_walls[:6])}" if thin_walls else ""))
-
-    row("mesh", p["_bad_edges"] == 0, f"{int(p['_bad_edges'])} edges not shared by exactly two faces")
+    low, high = seats(tris)
+    row("gap", abs(low) < SAME and abs(high - p["GAP"]) < SAME,
+        f"the boards rest at {low:.2f} and {high:.2f} on the built part (the numbers say 0 and {p['GAP']})")
+    if not defines and scad == SCAD:
+        path = ROOT / "out" / "spacer.stl"
+        row("file", path.exists() and path.read_bytes() == stl, f"out/{path.name} is " + (
+            "what spacer.scad builds" if path.exists() and path.read_bytes() == stl else "not what spacer.scad builds now: run make"))
 
     o = KEEP["outline_main"]
     allowed = box(o["x0"], o["y0"], o["x1"], o["y1"]).buffer(OUTLINE_GROW, join_style=2)
@@ -202,7 +193,8 @@ def rows(defines):
     if p.get("LIP", 0):
         board = box(-p["BOARD_W"] / 2 + p["BOARD_R"], -p["BOARD_L"] + p["BOARD_R"],
                     p["BOARD_W"] / 2 - p["BOARD_R"], -p["BOARD_R"]).buffer(p["BOARD_R"], resolution=64)
-        flush = abs(p["LIP_ABOVE"] - p["BOARD_T"]) < 1e-6 and abs(p["LIP_BELOW"] - p["BOARD_T"]) < 1e-6
+        below, above = -tris[:, :, 2].min(), tris[:, :, 2].max() - p["GAP"]      # as built, not as numbered
+        flush = abs(above - p["BOARD_T"]) < SAME and abs(below - p["BOARD_T"]) < SAME
         edge = min(s[k].distance(board) if not s[k].intersects(board) else 0.0 for k in ("lip_above", "lip_below"))
         # Thin raised material: where the end, seen from above, is narrower than a printable wall, nothing may stand
         # more than RAISED_LOW proud of the band between the boards. (Judging each slice's own thinness flagged the
@@ -216,56 +208,76 @@ def rows(defines):
         ringed = min(sum(1 for g in getattr(s[k], "geoms", [s[k]]) for r in g.interiors if Polygon(r).centroid.y < -p["BOARD_L"])
                      for k in ("lip_above", "lip_below"))
         row("lip", flush and edge >= LIP_EDGE_CLEAR - 1e-6 and sliver < 0.01 and area > 1.0 and ringed >= 1,
-            f"raised {p['LIP_ABOVE']} above and {p['LIP_BELOW']} below for {p['BOARD_T']} mm boards"
+            f"raised {above:.2f} above and {below:.2f} below for {p['BOARD_T']} mm boards"
             f" ({'flush' if flush else 'NOT flush'}); {edge:.2f} mm off the boards' edges (need {LIP_EDGE_CLEAR});"
             f" raised over thin ground {sliver:.3f} mm2; {area:.1f} mm2 in section; hole ringed by material: {'yes' if ringed else 'NO'}")
     return out
 
 
-def run(defines, quiet=False):
-    rs = rows(defines)
-    if not quiet:
-        for name, ok, detail in rs:
-            print(f"  {'PASS' if ok else 'FAIL'}  {name:12s} {detail}")
-    return rs
-
-
-PLANTED = [
-    ("GAP=3.0", "usb"),                     # the socket would touch the antenna board
-    ("SWITCH_POCKET_DEPTH=0", "contact"),   # the face lands on the switches' pads
-    ("POST_HOLE_D=2.6", "posts"),           # the hole grips the post
-    ("SCREW_L=5.5", "screw"),               # the original screw would poke through the main board
-    ("WINDOW_X=9.8", "battery"),            # the cell no longer fits
-    ("FAR_RELIEF_DEPTH=2.5", "roof"),       # a relief nearly through the part
-    ("BOARD_W=25.5", "outline"),            # a wall outside the board's edge
-    ("LIP_CLEAR=0", "lip"),                 # the raised end touches the boards' edges
-    ("LIP_ABOVE=0.6", "lip"),               # the raised end stops short of the antenna board's face
+PLANTED = [   # a fault, planted by a changed number, and the row that must fail
+    (["GAP=3.0"], "usb"),                       # the socket would touch the antenna board
+    (["SWITCH_POCKET_DEPTH=0"], "contact"),     # the face lands on the switches' pads
+    (["POST_HOLE_D=2.6"], "posts"),             # the hole grips the post
+    (["POST_H=2.7"], "posts_short"),            # the posts would near the antenna board and set the gap themselves
+    (["USB_NOTCH_DEPTH=7.4"], "usb"),           # the notch touches the back of the socket
+    (["SCREW_L=5.5"], "screw"),                 # the original screw would poke through the main board
+    (["WINDOW_X=9.8"], "battery"),              # the cell no longer fits
+    (["WINDOW_X=12.2"], "mesh"),                # the window cuts through both sides: a part in two pieces
+    (["FAR_RELIEF_DEPTH=2.5"], "wall"),         # a relief nearly through the part
+    (["BOARD_W=25.5"], "outline"),              # a wall outside the board's edge
+    (["LIP_CLEAR=0"], "lip"),                   # the raised end touches the boards' edges
+    (["LIP_ABOVE=0.6"], "lip"),                 # the raised end stops short of the antenna board's face
     (['BLEND="square"', "LIP_MIN=0.01"], "lip"),             # square tips kept at full height to nothing
     (['BLEND="none"', "EDGE_R=0", "LIP_MIN=0.01"], "lip"),    # no round, and the square stop as thin as it comes
-    ("HOLE_GAP=0.3", "lip"),                # the hole breaks into the seam: no ring of material round it
-    ("CHAMFER_INSET=0", "mesh"),            # two cuts that meet in one circle: edges shared by four faces
-    ("OPEN_THIN_WALLS=false", "wall"),      # the cuts as first drawn: 0.15 mm between a post's hole and its switch's relief
+    (["HOLE_GAP=0.3"], "lip"),                  # the hole breaks into the seam: no ring of material round it
+    (["CHAMFER_INSET=0"], "mesh"),              # two cuts that meet in one circle: edges shared by four faces
+    (["OPEN_THIN_WALLS=false"], "wall"),        # the cuts as first drawn: 0.15 mm between a post's hole and its switch's relief
+]
+BUILT_WRONG = [   # the numbers left alone and the shape changed under them: what only the built part shows
+    ("the raised end 0.3 short of both boards' faces", "lip",
+     [("GAP + LIP_ABOVE * sv", "GAP + (LIP_ABOVE - 0.3) * sv"), ("-LIP_BELOW * sv", "-(LIP_BELOW - 0.3) * sv")]),
+    ("a switch's relief cut 0.9 too deep", "wall",
+     [("if (SWITCH_POCKET_DEPTH > z) for", "if (SWITCH_POCKET_DEPTH + 0.9 > z) for"),
+      ("for (d = [SWITCH_POCKET_DEPTH,", "for (d = [SWITCH_POCKET_DEPTH, SWITCH_POCKET_DEPTH + 0.9,")]),
+    ("the band between the boards 0.1 thinner", "gap", [("module band() {", "module band() { scale([1, 1, 3.0 / 3.1])")]),
 ]
 
 
 def selftest():
-    failures = 0
-    plants = PLANTED
-    for define, expect in plants:
-        defines = define if isinstance(define, list) else [define]
-        rs = {n: ok for n, ok, _ in run(defines, quiet=True)}
-        caught = not rs[expect]
-        failures += not caught
-        print(f"  {'caught' if caught else 'MISSED'}  -D {' -D '.join(defines):24s} expected '{expect}' to fail")
-    print(f"self-test: {len(plants) - failures}/{len(plants)} planted faults caught")
-    return failures == 0
+    source = SCAD.read_text()
+    with tempfile.TemporaryDirectory() as td:
+        jobs = [(" ".join(f"-D {d}" for d in defines), expect, defines, SCAD) for defines, expect in PLANTED]
+        for i, (label, expect, changes) in enumerate(BUILT_WRONG):
+            text = source
+            for old, new in changes:
+                if old not in text:
+                    raise SystemExit(f"the self-test no longer finds its place in spacer.scad: {old}")
+                text = text.replace(old, new)
+            path = pathlib.Path(td) / f"wrong{i}.scad"
+            path.write_text(text)
+            jobs.append((label, expect, [], path))
+        with ThreadPoolExecutor(6) as pool:
+            failed = list(pool.map(lambda job: {n for n, ok, _ in rows(job[2], job[3], thin_walls=job[1] == "wall") if not ok}, jobs))
+            asis = pool.submit(rows, []).result()
+    missed = 0
+    for (label, expect, _, _), found in zip(jobs, failed):
+        missed += expect not in found
+        print(f"  {'caught' if expect in found else 'MISSED'}  {label}: '{expect}' must fail")
+    for label, bad in (("the part as it is passes every row", [n for n, ok, _ in asis if not ok]),
+                       ("the shared checks are as released", mesh_check.edited())):
+        missed += bool(bad)
+        print(f"  {'WRONG ' if bad else 'right '}  {label}" + (f": {', '.join(bad)}" if bad else ""))
+    print(f"self-test: {len(jobs)} planted faults, 2 right cases, {missed} wrong")
+    return missed == 0
 
 
 def main(argv):
     if "--selftest" in argv:
         return 0 if selftest() else 1
     defines = [argv[i + 1] for i, a in enumerate(argv) if a == "-D"]
-    rs = run(defines)
+    rs = rows(defines)
+    for name, ok, detail in rs:
+        print(f"  {'PASS' if ok else 'FAIL'}  {name:12s} {detail}")
     bad = [n for n, ok, _ in rs if not ok]
     print(f"check: {len(rs) - len(bad)}/{len(rs)} pass" + (f"; failing: {', '.join(bad)}" if bad else ""))
     return 1 if bad else 0

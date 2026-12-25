@@ -15,7 +15,6 @@ y along it (0 at the USB-C edge, negative toward the far end), seen from the ant
 Run:  uv run --python 3.12 --with gerbonara==1.6.3 python tools/keepouts.py
 """
 
-import io
 import json
 import pathlib
 import re

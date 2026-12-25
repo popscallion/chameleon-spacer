@@ -91,12 +91,13 @@ A smooth (B-rep) STEP would need the part drawn in a B-rep CAD kernel; OpenSCAD 
 make            # out/spacer.stl, out/spacer-print.stl, out/spacer.3mf, docs/clearance-map.png
 make step       # out/spacer.step (faceted, about 60 MB) and out/spacer.step.zip
 make check      # the spacer against the boards; non-zero exit on any failure
-make selftest   # plants fourteen faults and expects the check to catch each
+make selftest   # plants twenty faults and expects the check to catch each, and the part as it is to pass
 make keepouts   # re-read board/keepouts.json from the Gerbers
 ```
 
 Needs [OpenSCAD](https://openscad.org) (2026 snapshots or 2021.01), [uv](https://docs.astral.sh/uv/) and
-`rsvg-convert`. `tools/check.py` slices the part OpenSCAD builds and tests it against the boards' data:
+`rsvg-convert`. `tools/check.py` reads the part OpenSCAD builds, its mesh and slices of it, and tests it against the
+boards' data:
 
 | Row | Passes when |
 |---|---|
@@ -106,11 +107,15 @@ Needs [OpenSCAD](https://openscad.org) (2026 snapshots or 2021.01), [uv](https:/
 | battery | a 20 × 20 mm cell, grown 0.2 mm a side, fits the window |
 | posts_short | the posts stop 0.5 mm or more under the antenna board, so the spacer sets the gap |
 | screw | the screw's tip stays inside the main board, with 2.5 mm or more of thread engaged |
-| roof | every relief leaves 0.8 mm or more above it |
 | outline | the part stays within the board outline but for the far end |
 | lip | the thickened end is flush with both boards' outer faces, 0.15 mm or more off their edges, stands no more than 0.3 mm proud where it is narrower than 0.8 mm in plan, and rings the lanyard hole with material |
-| wall | between the boards, no wall is narrower than 0.8 mm (two 0.4 mm lines) over more than 0.8 mm of its length, at the main-board face, mid-height and the antenna face |
-| mesh | the exported mesh is closed and clean once vertices within 10 µm are merged, as a slicer does |
+| wall | no wall or roof of the built part is thinner than 0.8 mm (two 0.4 mm lines), wherever it is and whichever way it lies |
+| mesh | the built part is one closed piece, both as written and as a slicer reads it, with corners within 10 µm welded |
+| gap | the faces the boards rest on are 3.1 mm apart on the built part |
+| file | `out/spacer.stl` is what `spacer.scad` builds now (byte for byte, so another version of OpenSCAD may differ) |
+
+`tools/mesh_check.py` and `tools/walls.py` are general checks for a part about to be printed, kept the same in every
+project that uses them (MIT-0).
 
 ## Where the numbers come from
 
@@ -128,7 +133,7 @@ Each number in `spacer.scad` is marked where it is set:
 
 ## License and sources
 
-GPL-3.0 (`LICENSE`), as the Chameleon Ultra's hardware is. `board/` holds RfidResearchGroup's published Gerbers and
+GPL-3.0 (`LICENSE`), as the Chameleon Ultra's hardware is, but for `tools/mesh_check.py` and `tools/walls.py`, which are MIT-0. `board/` holds RfidResearchGroup's published Gerbers and
 schematic for the Ultra, V1.0, unchanged
 ([hardware/ultra](https://github.com/RfidResearchGroup/ChameleonUltra/tree/main/hardware/ultra), GPL-3.0). The
 spacer is drawn from those files and from measurements of a unit; community frames (such as the "ChameleonUltra
