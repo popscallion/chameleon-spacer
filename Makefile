@@ -1,7 +1,7 @@
 UV := uv run -q --python 3.12
 LIBS := --with shapely==2.1.2 --with numpy==2.5.5 --with scipy==1.18.1
 
-all: out/spacer.stl out/spacer-print.stl out/spacer.3mf docs/clearance-map.png
+all: out/spacer.stl out/spacer-print.stl out/spacer.3mf docs/clearance-map.png docs/lanyard/chosen-end.png
 
 out/spacer.stl: spacer.scad
 	openscad -o $@ --export-format binstl $<
@@ -19,6 +19,9 @@ step: out/spacer.stl
 
 docs/clearance-map.png: spacer.scad board/keepouts.json tools/map.py tools/check.py
 	$(UV) $(LIBS) python -I tools/map.py
+
+docs/lanyard/chosen-end.png: out/spacer.stl tools/pictures.py tools/views.scad
+	$(UV) --with pillow==12.0.0 python -I tools/pictures.py
 
 check: out/spacer.stl
 	$(UV) $(LIBS) python -I tools/check.py

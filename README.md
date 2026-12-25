@@ -88,7 +88,7 @@ A smooth (B-rep) STEP would need the part drawn in a B-rep CAD kernel; OpenSCAD 
 ## Building and checking
 
 ```sh
-make            # out/spacer.stl, out/spacer-print.stl, out/spacer.3mf, docs/clearance-map.png
+make            # out/spacer.stl, out/spacer-print.stl, out/spacer.3mf and the two pictures in docs/
 make step       # out/spacer.step (faceted, about 60 MB) and out/spacer.step.zip
 make check      # the spacer against the boards; non-zero exit on any failure
 make selftest   # plants twenty faults and expects the check to catch each, and the part as it is to pass
