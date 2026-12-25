@@ -45,14 +45,14 @@ that gap is the USB-C socket, 3.0 mm (measured). This spacer is **3.1 mm**: 0.1 
 
 ## The far end
 
-Past the boards' far edge the spacer ends in a full-width round end with a 2.5 mm hole on the centre line, 1.2 mm
+Past the boards' far edge the spacer ends in a full-width round end with a 2.5 mm hole on the center line, 1.2 mm
 clear of the boards. Its outline runs on from the boards' own corner arcs with no step: the two corner arcs and the
 end arc are joined by their common tangents. Beyond the boards' outline the end is as thick as the whole stack,
 5.1 mm, so its faces sit flush with the outer faces of both boards (the main board's domed front overlay stands proud
 of it), and it stays 0.2 mm off the boards' edges, so they drop into it. Its outer edge is a full round (2.55 mm, half
 the stack). Toward each of the boards' sides the end fades: over the last 60 degrees of its arc its height and its
 round ease smoothly down to the spacer's own thickness, so it runs into the band between the boards with no flat end
-faces. The end is drawn as a sweep around its arc's centre whose cross-section changes along the arc
+faces. The end is drawn as a sweep around its arc's center whose cross-section changes along the arc
 (`end_sweep` in `spacer.scad`). The hole's mouths are chamfered 0.5 mm at 45 degrees, cut after the end is shaped,
 with a bridge of material between the hole and the seam. The hole's ligament (from the hole to the end) is 3.3 mm.
 Arcs are drawn at 1 degree or 0.1 mm per facet, whichever is coarser.
@@ -78,7 +78,7 @@ frame sits between the two coils and needs ferrite shielding on the high-frequen
 
 | File | For |
 |---|---|
-| `out/spacer.stl` | the part as it sits in the device (main-board face down), binary STL, millimetres: for printing services and slicers |
+| `out/spacer.stl` | the part as it sits in the device (main-board face down), binary STL, millimeters: for printing services and slicers |
 | `out/spacer-print.stl` | the same, laid for a home printer: the far end's top face on the bed |
 | `out/spacer.3mf` | the part as it sits, 3MF (units carried in the file) |
 | `out/spacer.step` | `make step`: a STEP solid for machining services that take STEP only. It is faceted (the mesh's triangles sewn into one closed solid), about 60 MB (11 MB zipped as `out/spacer.step.zip`), so it is made on demand and not kept here |
@@ -126,7 +126,7 @@ Each number in `spacer.scad` is marked where it is set:
   posts' diameter (2.5 mm), the main board's thickness (taken as the antenna board's 1.0 mm), the parts' heights under
   the far end.
 
-## Licence and sources
+## License and sources
 
 GPL-3.0 (`LICENSE`), as the Chameleon Ultra's hardware is. `board/` holds RfidResearchGroup's published Gerbers and
 schematic for the Ultra, V1.0, unchanged

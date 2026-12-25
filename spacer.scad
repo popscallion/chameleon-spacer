@@ -5,15 +5,15 @@
 // rest on the spacer, so its thickness sets the stack's height. This spacer is 3.1 mm thick, 0.5 mm less
 // than the original's 3.6 mm.
 //
-// Coordinates are the boards' own (see board/keepouts.json): x across the board, 0 on its centre line;
-// y along it, 0 at the USB-C edge, negative towards the far end; z up from the main board's inner face,
+// Coordinates are the boards' own (see board/keepouts.json): x across the board, 0 on its center line;
+// y along it, 0 at the USB-C edge, negative toward the far end; z up from the main board's inner face,
 // so z = 0 is the face that sits on the main board and z = GAP the face the antenna board rests on.
 //
 // Every number says where it comes from:
 //   GERBER    measured from the published Gerbers (tools/keepouts.py writes board/keepouts.json)
 //   CALIPER   measured on a unit with calipers
 //   DATASHEET from a part's datasheet
-//   ESTIMATE  a judgement, to be confirmed by a test print
+//   ESTIMATE  a judgment, to be confirmed by a test print
 //
 // Build: openscad -o out/spacer.stl spacer.scad   (or `make`)
 // Check: uv run ... python tools/check.py          (or `make check`; see README)
@@ -40,13 +40,13 @@ BOARD_R = 5.80;       // corner radius, GERBER
 POSTS = [[-7.5, -4.5], [7.5, -4.5], [-7.5, -35.95], [7.5, -35.95]];  // GERBER (plated 2.54 mm holes)
 POST_D = 2.5;         // post diameter, ESTIMATE: it sits in a 2.54 mm hole (GERBER)
 POST_HOLE_D = 3.0;    // ESTIMATE: 0.25 mm a side around the post; also clears the screw
-BUTTONS = [[-7.8, -10.2], [7.8, -10.2]];  // switch centres, GERBER (centre of each 4-pad footprint)
+BUTTONS = [[-7.8, -10.2], [7.8, -10.2]];  // switch centers, GERBER (center of each 4-pad footprint)
 STEM_HOLE_D = 3.0;    // through-hole for the switch's stem, ESTIMATE (the antenna board's hole is 2.2, GERBER)
 SWITCH_POCKET = [5.2, 8.1];   // relief over each switch and its pads: the pads span 4.6 x 7.5 (GERBER) + 0.3 a side
 SWITCH_POCKET_DEPTH = 2.0;    // ESTIMATE: the switch body's height is not measured; leaves a 1.1 mm roof
 
 /* [USB-C] */
-USB_X = 0.05;         // socket centre line, GERBER (its shell slots sit at x -4.27 and 4.37)
+USB_X = 0.05;         // socket center line, GERBER (its shell slots sit at x -4.27 and 4.37)
 USB_W = 8.94;         // body width, DATASHEET (HRO TYPE-C-31-M-12 matches the footprint)
 USB_D = 7.35;         // body depth, DATASHEET
 USB_NOTCH_DEPTH = 8.0;   // notch reaches y = -8.0: the body ends at -7.35 and its pads start at y -7.05 (GERBER)
@@ -61,7 +61,7 @@ FRONT_PADS_DEPTH = 1.2;     // ESTIMATE (a 1 x 1 mm pad: a small part, under 1 m
 /* [Battery window] */
 WINDOW_X = 10.95;     // half-width: 21.9 wide, for a 20 mm cell and its leads (a 1.2 mm wall each side)
 WINDOW_Y0 = -14.0;    // starts just past the switches (their pads end at y -13.95, GERBER)
-WINDOW_Y1 = -35.2;    // ends 0.75 mm short of the far posts' centres, so their holes open into it
+WINDOW_Y1 = -35.2;    // ends 0.75 mm short of the far posts' centers, so their holes open into it
 WINDOW_R = 0.6;       // inner corner radius: printable, and a 1.2 mm end mill can cut it
 
 /* [Far end] */
@@ -79,12 +79,12 @@ FAR_RELIEF_DEPTH = 1.5;   // ESTIMATE: the tallest looks like an SC-70-6 (1.0 mm
 OPEN_THIN_WALLS = true;
 
 /* [Lanyard end] */
-// The chosen end: a full-width round end flowing out of the board's corners, a centred 2.5 mm hole, and the part
+// The chosen end: a full-width round end flowing out of the board's corners, a centered 2.5 mm hole, and the part
 // past the board's outline thickened to sit flush with both boards' outer faces (LIP_*, below).
 TAB = true;
 TAB_LEN = 7.0;        // past the board's far edge: the hole's center 2.45 mm out, its radius 1.25, and a 3.3 mm ligament
 FILLET_R = 2.0;       // concave rounds where the end meets the board
-END_R = 12.15;        // the end arc's radius (its centre is TAB_LEN - END_R past the board's edge)
+END_R = 12.15;        // the end arc's radius (its center is TAB_LEN - END_R past the board's edge)
 HOLE_GAP = 1.2;       // between the board's edge and the hole, so the boards never overhang it
 HOLE_D = 2.5;
 
@@ -176,7 +176,7 @@ module relief_plan(z) {
         p = POSTS[i]; bt = BUTTONS[i]; s = sign(p[0]); r = POST_HOLE_D / 2;
         // The hulls are made of the post hole's own circle, so their sides leave it at its own vertices.
         if (SWITCH_POCKET_DEPTH > z) hull() { translate(p) circle(d = POST_HOLE_D); translate([p[0], bt[1]]) circle(d = POST_HOLE_D); }
-        // From the bridge relief's edge (0.5 mm into it) to the switch's centre; to the notch's depth over the switch's
+        // From the bridge relief's edge (0.5 mm into it) to the switch's center; to the notch's depth over the switch's
         // depth, where the notch is a through-cut, and over the bridge relief's depth past it.
         x_in = USB_X + s * (USB_W / 2 + USB_CLEAR - 0.2 - 0.5);
         top = bt[1] + SWITCH_POCKET[1] / 2;
@@ -235,9 +235,9 @@ module rounded_slab() {
     }
 }
 
-// The end swept around its own arc's centre, its cross-section changing with the angle. a is measured from the
+// The end swept around its own arc's center, its cross-section changing with the angle. a is measured from the
 // end's right-hand side (0) round to its left (180); the sweep runs on 60 degrees past each side, into the board,
-// where nothing is cut. Its inner wall is 4 mm from the centre, inside the board, so no face meets the axis.
+// where nothing is cut. Its inner wall is 4 mm from the center, inside the board, so no face meets the axis.
 function smoother(t) = let(u = max(0, min(1, t))) u * u * u * (u * (u * 6 - 15) + 10);
 function blend_s(a) = smoother(min(a, 180 - a) / BLEND_DEG);
 function end_profile(a) =   // [rho, z] points of the cross-section at angle a, counter-clockwise

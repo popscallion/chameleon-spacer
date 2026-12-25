@@ -1,4 +1,4 @@
-// The spacer with both boards in place, for pictures: openscad -o view.png tools/views.scad (preview, so colours show).
+// The spacer with both boards in place, for pictures: openscad -o view.png tools/views.scad (preview, so colors show).
 include <../spacer.scad>
 
 module board_plate(z0) {

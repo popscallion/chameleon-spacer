@@ -9,8 +9,8 @@ upstream manufacturing files in board/ and writes board/keepouts.json:
   no part of the spacer's lower face lands on a component;
 - the plated holes the posts sit in, and the USB-C shell slots.
 
-Coordinates are the boards' own, in millimetres: x across the board (0 at its centre line),
-y along it (0 at the USB-C edge, negative towards the far end), seen from the antenna side.
+Coordinates are the boards' own, in millimeters: x across the board (0 at its center line),
+y along it (0 at the USB-C edge, negative toward the far end), seen from the antenna side.
 
 Run:  uv run --python 3.12 --with gerbonara==1.6.3 python tools/keepouts.py
 """
@@ -114,7 +114,7 @@ def main():
     posts = [h for h in round_holes if h["w"] > 2.0]
     out = {
         "source": "RfidResearchGroup/ChameleonUltra hardware/ultra, V1.0 Gerbers (GPL-3.0)",
-        "units": "mm; x across (0 = centre line), y along (0 = USB-C edge, negative to the far end), seen from the antenna side",
+        "units": "mm; x across (0 = center line), y along (0 = USB-C edge, negative to the far end), seen from the antenna side",
         "outline_main": {"x0": round(ox0, 3), "y0": round(oy0, 3), "x1": round(ox1, 3), "y1": round(oy1, 3)},
         "outline_antenna": {"x0": round(ax0, 3), "y0": round(ay0, 3), "x1": round(ax1, 3), "y1": round(ay1, 3)},
         "post_holes": posts,

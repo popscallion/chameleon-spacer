@@ -1,6 +1,6 @@
 {
  "source": "RfidResearchGroup/ChameleonUltra hardware/ultra, V1.0 Gerbers (GPL-3.0)",
- "units": "mm; x across (0 = centre line), y along (0 = USB-C edge, negative to the far end), seen from the antenna side",
+ "units": "mm; x across (0 = center line), y along (0 = USB-C edge, negative to the far end), seen from the antenna side",
  "outline_main": {
   "x0": -12.163,
   "y0": -40.463,
