@@ -1,4 +1,4 @@
-# Shared check, version 0.3.1. Change the original, not this copy: e422e35ff35b91fb
+# Shared check, version 0.4.0. Change the original, not this copy: 699a3b0c9d0215e3
 """Walls, webs and pins too thin to print, found on the exported mesh itself, whichever way they lie.
 
 Guards against: material under the width a printer lays down cleanly, which comes out as a hole or a loose skin, or gets the
@@ -34,6 +34,7 @@ FACING = 30.0     # degrees off exactly opposite that still make two sides of a 
 FAR = 1.25        # least walls from a point to the nearest ball that fits
 ROOM = 0.97       # of the ball must fit: the flats that a round pin is drawn with leave a little less than its width
 SPOT = 0.5        # least walls squared: less area than this, both sides together, is a corner's tip
+LINES = 60        # places in a thin spot where the thickness is measured, to say how thin it is
 SLACK = 0.01      # mm: a wall drawn at exactly the least is not under it, nor a round pin for the flats it is drawn with
 
 
@@ -146,30 +147,33 @@ def pairs_within(tree, center, radius):
 
 
 def thin_points(tris, least):
-    """Every sampled point where the material is thinner than least: (points, thickness there or nan where only the room is too
-    small, the area each stands for, which is 0 for the tip of an inside corner)."""
+    """Every sampled point where the material is thinner than least: (points, outward normals, thickness, the area each stands
+    for, which is 0 for the tip of an inside corner). The thickness is known only between folds; it is inf where a surface
+    faces the point, to be measured if it is wanted, and nan where only the room is too small."""
     limit = least - SLACK
     if not limit > SLACK:
         raise ValueError(f"a least wall of {least:g} mm cannot be measured")
     spacing = least / FINE
     pts, normal, area = sample(tris, spacing)
     tree, thick = cKDTree(pts), np.full(len(pts), np.inf)
-    opposite, one_sided = np.cos(np.radians(FACING)), np.zeros(len(pts), bool)
+    opposite, one_sided, faced = np.cos(np.radians(FACING)), np.zeros(len(pts), bool), np.zeros(len(pts), bool)
     center, radius = pts - normal * limit / 2, limit / 2 - SLACK
     for i, j in pairs_within(tree, center, radius):
-        far = np.einsum("ij,ij->i", normal[i], normal[j]) < -opposite
-        np.minimum.at(thick, i[far], np.einsum("ij,ij->i", pts[i] - pts[j], normal[i])[far])
+        toward = np.einsum("ij,ij->i", normal[i], normal[j])
+        faced[i[toward < -opposite]] = True
     folds, extra = Folds(tris, spacing), []
     if len(folds.pts):
         for i, j in pairs_within(cKDTree(folds.pts), center, radius):
             far = folds.off(j, -normal[i]) < FACING
             i, j = i[far], j[far]
-            depth = np.einsum("ij,ij->i", pts[i] - folds.pts[j], normal[i])
-            one_sided[i[np.isinf(thick[i])]] = True                          # the groove's own sides do not count as the web's
+            depth = np.linalg.norm(pts[i] - folds.pts[j], axis=1)
+            one_sided[i[~faced[i]]] = True                          # the groove's own sides do not count as the web's
             np.minimum.at(thick, i, depth)
             tips = np.flatnonzero(j >= folds.edges)
             for t in np.unique(j[tips]):
-                extra.append((folds.pts[t], depth[tips[j[tips] == t]].min(), 0.0))
+                n = tips[j[tips] == t]
+                n = n[depth[n].argmin()]
+                extra.append((folds.pts[t], min(depth[n], straight_through(tris, folds.pts[t], -normal[i[n]])), 0.0))
         # two folds, one from each side
         pairs = cKDTree(folds.pts).query_pairs(limit, output_type="ndarray")
         if len(pairs):
@@ -188,16 +192,37 @@ def thin_points(tris, least):
         reach = cKDTree(center[fits]).query(pts, workers=-1)[0] - limit / 2
     else:
         reach = np.full(len(pts), np.inf)
-    thick[np.isinf(thick) & (reach > FAR * least)] = np.nan
-    thin = ~np.isinf(thick)
+    thick[np.isinf(thick) & ~faced & (reach > FAR * least)] = np.nan
+    thin = faced | ~np.isinf(thick)
     more = [np.array(x, float) for x in zip(*extra)] if extra else (np.empty((0, 3)), np.empty(0), np.empty(0))
-    return np.vstack([pts[thin], more[0]]), np.concatenate([thick[thin], more[1]]), np.concatenate([area[thin], more[2]])
+    return (np.vstack([pts[thin], more[0]]), np.vstack([normal[thin], np.zeros_like(more[0])]),
+            np.concatenate([thick[thin], more[1]]), np.concatenate([area[thin], more[2]]))
+
+
+def straight_through(tris, point, normal):
+    """How far a line straight in from a point on the surface runs before it comes out, if it comes out through a surface that
+    faces the point (inf if not)."""
+    a, b, c = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+    side = np.cross(-normal, c)
+    det = np.einsum("ij,ij->i", b, side)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        from_a = point - a
+        u = np.einsum("ij,ij->i", from_a, side) / det
+        turn = np.cross(from_a, b)
+        v = turn @ -normal / det
+        way = np.einsum("ij,ij->i", c, turn) / det
+        hit = np.flatnonzero((u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (way > 1e-4))
+    if not len(hit):
+        return np.inf
+    first = hit[way[hit].argmin()]
+    out = np.cross(b[first], c[first])
+    return way[first] if out @ normal < -np.cos(np.radians(FACING)) * np.linalg.norm(out) else np.inf
 
 
 def spots(tris, least, spot=None):
     """The thin places, worst first: dicts with the least thickness (nan: too narrow every way for a ball), the area, both
     sides together, where the thinnest point is, and the box around it all. spot is the least area that counts, in mm^2."""
-    pts, thick, area = thin_points(tris, least)
+    pts, normal, thick, area = thin_points(tris, least)
     if not len(pts):
         return []
     # points belong to one place when they stand in the same cell, or in cells that touch
@@ -213,7 +238,12 @@ def spots(tris, least, spot=None):
         if (area[group] == 0).any():                         # the nearer a tip is to breaking through, the less the ball
             total = max(total, least ** 2)                   # shows of it; it counts all the same
         if total >= (SPOT * least ** 2 if spot is None else spot):
-            p, t = pts[group], np.where(np.isnan(thick[group]), np.inf, thick[group])
+            wall = group[np.isinf(thick[group])]
+            for i in wall[np.unique(np.linspace(0, len(wall) - 1, LINES).astype(int))] if len(wall) else ():
+                thick[i] = straight_through(tris, pts[i], normal[i])
+            p, t = pts[group], np.where(thick[group] < least, thick[group], np.inf)
+            if len(wall) and np.isinf(t).all():
+                t[np.flatnonzero(group == wall[0])] = least              # nowhere thin straight through, but slantwise
             out.append(dict(thick=float(t.min()) if np.isfinite(t.min()) else float("nan"), area=float(total),
                             at=p[t.argmin()], low=p.min(0), high=p.max(0)))
     return sorted(out, key=lambda s: s["thick"] if s["thick"] == s["thick"] else least)

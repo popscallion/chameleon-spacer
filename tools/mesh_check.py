@@ -1,4 +1,4 @@
-# Shared check, version 0.3.1. Change the original, not this copy: a4f747a16c776e21
+# Shared check, version 0.4.0. Change the original, not this copy: a4f747a16c776e21
 """Read an STL the way a slicer does and report what would break the print.
 
 Guards against: a mesh with holes, or with edges that more than two faces share (a slicer fills or drops them, and the
