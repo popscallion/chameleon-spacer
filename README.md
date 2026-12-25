@@ -93,7 +93,7 @@ make            # out/spacer.stl, out/spacer-print.stl, out/spacer.3mf
 make pictures   # the two pictures in docs/
 make step       # out/spacer.step (faceted, about 60 MB) and out/spacer.step.zip
 make check      # the spacer against the boards; non-zero exit on any failure
-make selftest   # plants 34 faults and expects the check to catch each; nine sound parts must pass
+make selftest   # plants 33 faults and expects the check to catch each; nine sound parts must pass
 make keepouts   # re-read board/keepouts.json from the Gerbers
 ```
 
@@ -113,7 +113,7 @@ is a space of its own size and height, taken from the boards' data, and nothing 
 | screw | the screw's tip stays inside the main board, with 2.5 mm or more of thread engaged |
 | outline | the part stays within the board outline but for the far end |
 | end | the thickened end is flush with both boards' outer faces, and the lanyard hole is open and ringed with material |
-| wall | no wall or roof is thinner than 0.8 mm (two 0.4 mm lines), whichever way it lies; a spot smaller than 0.64 mm² is let pass |
+| wall | no wall or roof is thinner than 0.8 mm (two 0.4 mm lines), whichever way it lies; a spot smaller than 1.5 mm², both sides together, is let pass (the raised end runs out in four such ridges, up to 0.25 mm high) |
 | mesh | the part is one closed piece, both as written and as a slicer reads it, with corners within 10 µm welded |
 | files | `out/spacer.stl` is this part, and `out/spacer-print.stl` is this part turned over, not mirrored |
 

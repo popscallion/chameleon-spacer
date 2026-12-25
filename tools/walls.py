@@ -1,15 +1,19 @@
-# Shared check, version 0.1.1. Change the original, not this copy: 73825cc9c6fc209f
-"""Walls too thin to print, found on the exported mesh itself, whichever way they lie.
+# Shared check, version 0.2.0. Change the original, not this copy: 01bd3d62d35c652d
+"""Walls, webs and pins too thin to print, found on the exported mesh itself, whichever way they lie.
 
-Guards against: a wall under the width a printer lays down cleanly, which comes out as a hole or a loose skin, or gets the
+Guards against: material under the width a printer lays down cleanly, which comes out as a hole or a loose skin, or gets the
 part refused by a print shop.
 
-At each point of the surface, a ball as wide as the least wall is set against the inside. If the far side of the material
-comes inside the ball, the wall there is thinner than the ball. Only a surface that faces the point counts (within 30
-degrees of opposite), so an edge that tapers to nothing by design, a chamfer or a rounded rim, is not a wall, while a pin
-or a rib is. Points stand SPACING apart; a thin spot smaller than about the least wall squared is let pass as a corner's tip.
+Two questions are asked at points all over the surface, a fifth of the least wall apart:
+  facing   Set a ball as wide as the least wall against the inside, at the point. Does it run into a surface that faces the
+           point, within 30 degrees? Then there is a wall between them thinner than the ball. An inside edge or tip, such as
+           the bottom of a groove or of a drilled hole, faces every way between the surfaces that meet in it.
+  room     Is there a place near by where the ball fits at all? A pin or strut with three or five sides has no two that face
+           each other, but no ball fits in it. Near by is 1.25 times the least wall, further than any corner is from a ball
+           pushed into it, and further than the edge of a wedge of 35 degrees.
+So a chamfer, a rounded rim or a blunt wedge, which taper to nothing by design, are not walls.
 
-The faces must look outward: run mesh_check first. Numbers are millimeters. License: MIT-0.
+Numbers are millimeters. License: MIT-0.
 """
 import sys
 from itertools import chain
@@ -20,97 +24,202 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-SPACING = 0.2     # mm between the points looked at
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mesh_check import weld, whole  # noqa: E402
+
+FINE = 5          # points to a least wall
 FACING = 30.0     # degrees off exactly opposite that still make two sides of a wall
-SLACK = 0.01      # mm: a wall drawn at exactly the least is not under it
+FAR = 1.25        # least walls from a point to the nearest ball that fits
+ROOM = 0.97       # of the ball must fit: the flats that a round pin is drawn with leave a little less than its width
+SPOT = 0.5        # least walls squared: less area than this, both sides together, is a corner's tip
+SLACK = 0.01      # mm: a wall drawn at exactly the least is not under it, nor a round pin for the flats it is drawn with
 
 
-def sample(tris, spacing=SPACING):
-    """Points over the whole surface, none further than about a spacing from the next: (points, outward normals, the area
-    each stands for)."""
+def cut_up(count):
+    """For each of several runs of count[i] things: which run each belongs to, and its place in it."""
+    run = np.repeat(np.arange(len(count)), count)
+    return run, np.arange(len(run)) - np.repeat(np.cumsum(count) - count, count)
+
+
+def sample(tris, spacing):
+    """Points over the whole surface, no place on it further than a spacing from one: (points, outward normals, the area each
+    stands for)."""
     side = np.stack([tris[:, (i + 1) % 3] - tris[:, i] for i in range(3)], 1)
     length = np.linalg.norm(side, axis=2)
     normal = np.cross(side[:, 0], side[:, 1])
     double = np.linalg.norm(normal, axis=1)
     keep = double > 1e-9
     tris, length, normal, double = tris[keep], length[keep], normal[keep], double[keep]
-    # lay a grid on each triangle, along its longest side and across it
-    first = length.argmax(1)
-    at = np.arange(len(tris))
+    first, at = length.argmax(1), np.arange(len(tris))
     a, b, c = (tris[at, (first + i) % 3] for i in range(3))
-    along = np.ceil(length.max(1) / spacing).astype(int)
-    across = np.ceil(double / length.max(1) / spacing).astype(int)
-    count = along * across
-    t = np.repeat(at, count)
-    k = np.arange(len(t)) - np.repeat(np.cumsum(count) - count, count)
-    u, v = (k // across[t] + 0.5) / along[t], (k % across[t] + 0.5) / across[t]
-    over = u + v > 1                                          # the grid's other half folds back onto the triangle
-    u, v = np.where(over, 1 - u, u), np.where(over, 1 - v, v)
-    pts = a[t] + u[:, None] * (b - a)[t] + v[:, None] * (c - a)[t]
-    return pts, (normal / double[:, None])[t], (double / 2 / count)[t]
+    base, normal = length.max(1), normal / double[:, None]
+    # strips across the longest side, and in each as many points as its own height asks for: a narrow corner gets its share
+    t, i = cut_up(np.ceil(base / spacing).astype(int))
+    strips = np.ceil(base / spacing)[t]
+    u = (i + 0.5) / strips
+    foot = np.clip(np.einsum("ij,ij->i", c - a, b - a) / base ** 2, 1e-9, 1 - 1e-9)[t]
+    share = np.where(u < foot, u / foot, (1 - u) / (1 - foot))               # of the full height, at this strip
+    height = double[t] / base[t] * share
+    s, j = cut_up(np.ceil(height / spacing).astype(int))
+    count = np.ceil(height / spacing)[s]
+    v = (j + 0.5) / count * share[s]
+    t, u, foot = t[s], u[s], foot[s]
+    pts = a[t] + (u - v * foot)[:, None] * (b - a)[t] + v[:, None] * (c - a)[t]
+    area = share[s] / strips[s] / count
+    area *= (double / 2 / np.bincount(t, area))[t]
+    normal = normal[t]
+    # fine facets bring far more points than the spacing asks for: one stands for all its near neighbors that look its way
+    key = np.hstack([np.floor(pts / (spacing / 2)), np.round(normal * 4)]).astype(np.int64)
+    _, keep, group = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    return pts[keep], normal[keep], np.bincount(group.reshape(-1), area)
 
 
-def thin_points(tris, least, spacing=SPACING):
-    """Every sampled point where the material is thinner than least: (points, thickness there, the area each stands for)."""
-    pts, normal, area = sample(tris, spacing)
-    tree, limit = cKDTree(pts), least - SLACK
-    thick = np.full(len(pts), np.inf)
-    # the ball itself, and a small one at the point for walls so thin that the ball barely shows through them
-    for center, radius in ((pts - normal * limit / 2, limit / 2), (pts, min(spacing, limit))):
-        count = tree.query_ball_point(center, radius, return_length=True, workers=-1)
-        some = np.flatnonzero(count)
-        for part in np.array_split(some, len(some) // 50000 + 1):
+def inside_edges(tris, spacing):
+    """Points along the edges and at the tips where the surface folds inward, by 20 degrees or more: (points, the direction
+    along the edge, zero at a tip, the middle of the directions it faces, how far they spread to each side)."""
+    pts, faces = weld(tris, 1e-5)
+    faces = faces[whole(faces)]
+    a, b, c = (pts[faces[:, i]] for i in range(3))
+    normal = np.cross(b - a, c - a)
+    size = np.linalg.norm(normal, axis=1)
+    faces, normal = faces[size > 1e-9], normal[size > 1e-9] / size[size > 1e-9, None]
+    n = len(faces)
+    ends, third = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), np.concatenate([faces[:, 2], faces[:, 0], faces[:, 1]])
+    face = np.tile(np.arange(n), 3)
+    ends = np.sort(ends, axis=1)
+    order = np.lexsort((ends[:, 1], ends[:, 0]))
+    ends, third, face = ends[order], third[order], face[order]
+    pair = np.flatnonzero((ends[:-1] == ends[1:]).all(1))                    # the two faces of each edge
+    p, q, f, g, tip = ends[pair, 0], ends[pair, 1], face[pair], face[pair + 1], third[pair + 1]
+    turn = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", normal[f], normal[g]), -1, 1)))
+    inward = np.einsum("ij,ij->i", pts[tip] - pts[p], normal[f]) > 0
+    sharp = inward & (turn > 20)
+    mean = normal[f] + normal[g]
+    mean /= np.maximum(np.linalg.norm(mean, axis=1), 1e-12)[:, None]
+    span = pts[q] - pts[p]
+    length = np.linalg.norm(span, axis=1)
+    e, i = cut_up(np.ceil(length[sharp] / spacing).astype(int))
+    e = np.flatnonzero(sharp)[e]
+    along = pts[p[e]] + ((i + 0.5) / np.ceil(length[e] / spacing))[:, None] * span[e]
+    # a tip: a corner none of whose edges folds outward, and whose faces together spread wide
+    blunt = np.ones(len(pts), bool)
+    blunt[np.concatenate([p[~inward & (turn > 1)], q[~inward & (turn > 1)]])] = False
+    middle = np.zeros((len(pts), 3))
+    for k in range(3):
+        np.add.at(middle, faces[:, k], normal)
+    middle /= np.maximum(np.linalg.norm(middle, axis=1), 1e-12)[:, None]
+    wide = np.zeros(len(pts))
+    for k in range(3):
+        np.maximum.at(wide, faces[:, k], np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", normal, middle[faces[:, k]]), -1, 1))))
+    tips = np.flatnonzero(blunt & (wide > 10) & (np.bincount(faces.ravel(), minlength=len(pts)) > 0))
+    return (np.vstack([along, pts[tips]]), np.vstack([span[e] / length[e, None], np.zeros((len(tips), 3))]),
+            np.vstack([mean[e], middle[tips]]), np.concatenate([turn[e] / 2, wide[tips]]))
+
+
+def pairs_within(tree, center, radius):
+    """Every point of the tree within radius of each center, a few centers at a time: (which centers, which points)."""
+    count = tree.query_ball_point(center, radius, return_length=True, workers=-1)
+    some = np.flatnonzero(count)
+    if not len(some):
+        return
+    for part in np.array_split(some, int(count.sum() // 5_000_000) + 1):
+        if len(part):
             i = np.repeat(part, count[part])
-            j = np.fromiter(chain.from_iterable(tree.query_ball_point(center[part], radius, workers=-1)), int, len(i))
-            depth = np.einsum("ij,ij->i", pts[i] - pts[j], normal[i])
-            far = (np.einsum("ij,ij->i", normal[i], normal[j]) < -np.cos(np.radians(FACING))) & (depth > 1e-6) & (depth < limit)
-            np.minimum.at(thick, i[far], depth[far])
-    thin = np.isfinite(thick)
+            yield i, np.fromiter(chain.from_iterable(tree.query_ball_point(center[part], radius, workers=-1)), int, len(i))
+
+
+def thin_points(tris, least):
+    """Every sampled point where the material is thinner than least: (points, thickness there or nan where only the room is too
+    small, the area each stands for)."""
+    limit = least - SLACK
+    if not limit > SLACK:
+        raise ValueError(f"a least wall of {least:g} mm cannot be measured")
+    spacing = least / FINE
+    pts, normal, area = sample(tris, spacing)
+    tree, thick = cKDTree(pts), np.full(len(pts), np.inf)
+    opposite, one_sided = np.cos(np.radians(FACING)), np.zeros(len(pts), bool)
+    center, radius = pts - normal * limit / 2, limit / 2 - SLACK
+    for i, j in pairs_within(tree, center, radius):
+        far = np.einsum("ij,ij->i", normal[i], normal[j]) < -opposite
+        np.minimum.at(thick, i[far], np.einsum("ij,ij->i", pts[i] - pts[j], normal[i])[far])
+    fold, way, middle, spread = inside_edges(tris, spacing)
+    if len(fold):
+        for i, j in pairs_within(cKDTree(fold), center, radius):
+            along = np.einsum("ij,ij->i", normal[i], way[j])
+            off = np.degrees(np.arcsin(np.clip(np.abs(along), 0, 1)))        # how far the point looks along the edge
+            level = along[:, None] * way[j] - normal[i]
+            level /= np.maximum(np.linalg.norm(level, axis=1), 1e-12)[:, None]
+            round_it = np.degrees(np.arccos(np.clip(np.einsum("ij,ij->i", level, middle[j]), -1, 1)))
+            far = np.hypot(off, np.maximum(round_it - spread[j], 0)) < FACING
+            alone = i[far][np.isinf(thick[i[far]])]
+            np.minimum.at(thick, i[far], np.einsum("ij,ij->i", pts[i] - fold[j], normal[i])[far])
+            one_sided[alone] = True                                          # the groove's own sides do not count as the web's
+    area = np.where(one_sided, 2 * area, area)
+    fits = tree.query_ball_point(center, ROOM * limit / 2, return_length=True, workers=-1) == 0
+    if fits.any():
+        reach = cKDTree(center[fits]).query(pts, workers=-1)[0] - limit / 2
+    else:
+        reach = np.full(len(pts), np.inf)
+    thick[np.isinf(thick) & (reach > FAR * least)] = np.nan
+    thin = ~np.isinf(thick)
     return pts[thin], thick[thin], area[thin]
 
 
-def spots(tris, least, spacing=SPACING):
-    """The thin places, worst first: dicts with the least thickness, the area (both sides), where the thinnest point is, and
-    the box around it all."""
-    pts, thick, area = thin_points(tris, least, spacing)
+def spots(tris, least, spot=None):
+    """The thin places, worst first: dicts with the least thickness (nan: too narrow every way for a ball), the area, both
+    sides together, where the thinnest point is, and the box around it all. spot is the least area that counts, in mm^2."""
+    pts, thick, area = thin_points(tris, least)
     if not len(pts):
         return []
-    pairs = cKDTree(pts).query_pairs(max(least, 2 * spacing), output_type="ndarray")
-    n = len(pts)
+    # points belong to one place when they stand in the same cell, or in cells that touch
+    cell, mine = np.unique(np.floor(pts / least).astype(np.int64), axis=0, return_inverse=True)
+    pairs = cKDTree(cell).query_pairs(1.5, p=np.inf, output_type="ndarray")
+    n = len(cell)
     _, label = connected_components(coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n)), directed=False)
+    label = label[mine.reshape(-1)]
     out = []
-    for k in range(label.max() + 1):
-        mine = label == k
-        if area[mine].sum() >= least ** 2:                   # less is a corner's tip
-            p = pts[mine]
-            out.append(dict(thick=float(thick[mine].min()), area=float(area[mine].sum()),
-                            at=p[thick[mine].argmin()], low=p.min(0), high=p.max(0)))
-    return sorted(out, key=lambda s: s["thick"])
+    order = np.argsort(label, kind="stable")
+    for group in np.split(order, np.flatnonzero(np.diff(label[order])) + 1):
+        total = area[group].sum()
+        if total >= (SPOT * least ** 2 if spot is None else spot):
+            p, t = pts[group], np.where(np.isnan(thick[group]), np.inf, thick[group])
+            out.append(dict(thick=float(t.min()) if np.isfinite(t.min()) else float("nan"), area=float(total),
+                            at=p[t.argmin()], low=p.min(0), high=p.max(0)))
+    return sorted(out, key=lambda s: s["thick"] if s["thick"] == s["thick"] else least)
 
 
-def faults(tris, least, known=(), spacing=SPACING):
-    """Thin walls, as strings. known lists places already looked at and accepted, each ((x, y, z), radius, why): a thin spot
-    lying wholly inside one is let pass. One that is no longer there is a fault, so the list cannot outlive its reasons."""
+def faults(tris, least, known=(), spot=None):
+    """Thin walls, as strings. known lists places already looked at and accepted, each ((x, y, z), radius, thickness, why): a
+    thin spot wholly inside one, and no thinner than was accepted, is let pass. One that is no longer there is a fault, so the
+    list cannot outlive its reasons."""
+    if not len(tris):
+        return ["no triangles to measure"]
+    if np.einsum("ij,ij->", tris[:, 0], np.cross(tris[:, 1], tris[:, 2])) <= 0:
+        return ["the mesh is inside out, so its walls cannot be measured"]
     out, used = [], set()
-    for s in spots(tris, least, spacing):
-        far = [i for i, (at, radius, _) in enumerate(known)
-               if np.linalg.norm(np.maximum(abs(s["low"] - at), abs(s["high"] - at))) <= radius]
-        used.update(far)
-        if not far:
-            x, y, z = s["at"]
-            out.append(f"a wall {s['thick']:.2f} thick, under {least:g}, at ({x:.1f}, {y:.1f}, {z:.1f}), {s['area']:.1f} mm^2 of it")
-    return out + [f"no thin wall at {tuple(at)} any more: take it off the list ({why})"
-                  for i, (at, _, why) in enumerate(known) if i not in used]
+    for s in spots(tris, least, spot):
+        thick = s["thick"] if s["thick"] == s["thick"] else 0.0
+        fine = [i for i, (at, radius, agreed, _) in enumerate(known) if thick >= agreed - SLACK
+                and np.linalg.norm(np.maximum(abs(s["low"] - at), abs(s["high"] - at))) <= radius]
+        used.update(fine)
+        if not fine:
+            what = f"a wall about {thick:.2f} thick" if thick else "a pin or strut"
+            out.append(f"{what}, under {least:g}, at ({s['at'][0]:.1f}, {s['at'][1]:.1f}, {s['at'][2]:.1f}), {s['area']:.1f} mm^2 of it")
+    return out + [f"nothing thin at {tuple(at)} as accepted any more: take it off the list, or look again ({why})"
+                  for i, (at, _, _, why) in enumerate(known) if i not in used]
 
 
 def main(args):
     from mesh_check import read_stl
-    least, paths, failed = float(args[0]), args[1:], 0
-    for path in paths:
-        found = faults(read_stl(path), least)
-        print(("  ✗ " if found else "  ✓ ") + f"walls of {Path(path).name}, least {least:g}" + (": " + "; ".join(found) if found else ""))
+    failed = 0
+    for path in args[1:]:
+        try:
+            found = faults(read_stl(path), float(args[0]))
+        except (OSError, ValueError) as e:
+            found = [str(e)]
+        print(("  ✗ " if found else "  ✓ ") + f"walls of {Path(path).name}, least {args[0]}" + (": " + "; ".join(found) if found else ""))
         failed += bool(found)
-    return 1 if failed or not paths else 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

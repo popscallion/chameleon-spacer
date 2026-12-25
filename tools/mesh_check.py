@@ -1,4 +1,4 @@
-# Shared check, version 0.1.1. Change the original, not this copy: e53133d5fe8fbdf0
+# Shared check, version 0.2.0. Change the original, not this copy: 9fa087e17c0c6f23
 """Read an STL the way a slicer does and report what would break the print.
 
 Guards against: a mesh with holes, or with edges that more than two faces share (a slicer fills or drops them, and the
@@ -7,15 +7,16 @@ printer in bits; a file with nothing in it.
 
 The mesh is judged twice, because each reading hides faults the other shows:
   as written   corners within 10 nm, which is as fine as the file's own numbers, are one point. Two cuts that meet exactly
-               leave an edge here that four faces share, or a face with two corners at one point; welding hides both.
+               leave an edge here that four faces share, and welding can hide it.
   as a slicer  corners within 10 um of each other are welded, and the triangles that collapse are dropped. Two walls a
                few um apart become one here, and a gap or a fold shows that the file as written does not have.
-A triangle that collapses only in the slicer's reading is no fault by itself: CAD kernels leave thousands where a curved
-surface crosses another, and the part prints as it should if every edge left still has its two faces.
+A triangle that collapses is no fault by itself: CAD kernels write one at the tip of every ball and cone, and thousands
+where one curved surface crosses another, and the part prints as it should if every edge left still has its two faces.
 
-Numbers are millimeters. License: MIT-0.
+Not looked for: a surface that passes through itself. Numbers are millimeters. License: MIT-0.
 """
 import hashlib
+import re
 import struct
 import sys
 from collections import Counter
@@ -27,24 +28,23 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 MERGE = 0.01     # mm: a slicer's weld
+REACH = 0.2      # mm: half a nozzle's width, the furthest apart that points welded into one may lie
 WRITTEN = 1e-5   # mm: the same point, but for the rounding of the file's numbers
 
 
 def read_stl(path):
     """The triangles of a binary or ASCII STL, (n, 3, 3). A file that holds none is an error, never an empty part."""
     data = Path(path).read_bytes()
-    tris = None
-    if len(data) >= 84:
-        n = struct.unpack("<I", data[80:84])[0]
-        if 84 + 50 * n == len(data):
-            rec = np.frombuffer(data[84:], dtype=np.dtype([("n", "<3f4"), ("v", "<9f4"), ("a", "<u2")]), count=n)
-            tris = rec["v"].reshape(-1, 3, 3).astype(np.float64)
-    if tris is None:
-        corners = [line.split()[1:4] for line in data.decode("ascii", "replace").splitlines()
-                   if line.split()[:1] == ["vertex"]]
+    n = struct.unpack("<I", data[80:84])[0] if len(data) >= 84 else 0
+    exact, text = 84 + 50 * n == len(data), b"vertex" in data[:2000].lower()
+    if n and (exact or (not text and 84 + 50 * n < len(data))):          # some programs add bytes of their own at the end
+        rec = np.frombuffer(data[84:84 + 50 * n], dtype=np.dtype([("n", "<3f4"), ("v", "<9f4"), ("a", "<u2")]), count=n)
+        tris = rec["v"].reshape(-1, 3, 3).astype(np.float64)
+    else:
+        corners = re.findall(rb"vertex\s+(\S+)\s+(\S+)\s+(\S+)", data, re.IGNORECASE)
         if len(corners) % 3:
             raise ValueError(f"{path}: cut off in the middle of a triangle")
-        tris = np.array(corners, dtype=np.float64).reshape(-1, 3, 3)
+        tris = np.array(corners, dtype="S32").astype(np.float64).reshape(-1, 3, 3)
     if not len(tris):
         raise ValueError(f"{path}: no triangles in it; not an STL, or cut off")
     if not np.isfinite(tris).all():
@@ -59,6 +59,26 @@ def weld(tris, tol=MERGE):
     n = len(pts)
     graph = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n))
     _, label = connected_components(graph, directed=False)
+    # Points in a row, each within tol of the next, would all become one: a hole drawn as a fine circle would vanish whole.
+    # A group that reaches too far is taken apart again: each point goes to the first one left that is within tol.
+    low, high = np.full((label.max() + 1, 3), np.inf), np.full((label.max() + 1, 3), -np.inf)
+    np.minimum.at(low, label, pts)
+    np.maximum.at(high, label, pts)
+    long = np.flatnonzero(np.linalg.norm(high - low, axis=1) > REACH)
+    if len(long):
+        label, fresh = label.copy(), label.max() + 1
+        order = np.argsort(label, kind="stable")
+        start = np.searchsorted(label[order], long)
+        stop = np.searchsorted(label[order], long, side="right")
+        for members in [order[i:j] for i, j in zip(start, stop)]:
+            spots, back = np.unique(pts[members], axis=0, return_inverse=True)
+            near, mine = cKDTree(spots).query_ball_point(spots, tol), np.full(len(spots), -1)
+            for i in range(len(spots)):
+                if mine[i] < 0:
+                    mine[[j for j in near[i] if mine[j] < 0]] = fresh
+                    fresh += 1
+            label[members] = mine[back.reshape(-1)]
+        label = np.unique(label, return_inverse=True)[1].reshape(-1)
     first = np.full(label.max() + 1, -1)
     for i in range(n - 1, -1, -1):
         first[label[i]] = i
@@ -101,45 +121,48 @@ def edge_faults(faces, reading):
     return []
 
 
-def count_pieces(faces):
-    """How many separate surfaces the faces make: two for a part in two bits, or for one with a sealed hollow in it."""
-    n = int(faces.max()) + 1
-    a, b = np.concatenate([faces[:, 0], faces[:, 1]]), np.concatenate([faces[:, 1], faces[:, 2]])
-    _, label = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(n, n)), directed=False)
-    return len(np.unique(label[faces[:, 0]]))
+def surfaces(pts, faces):
+    """The volume each separate surface holds: less than nothing for one that looks inward, round a hollow. Faces belong
+    together where they share an edge; two bodies that touch at a corner are still two."""
+    edges = np.sort(np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+    _, edge = np.unique(edges, axis=0, return_inverse=True)
+    n, face = len(faces), np.tile(np.arange(len(faces)), 3)
+    size = n + int(edge.max()) + 1
+    _, label = connected_components(coo_matrix((np.ones(3 * n), (face, n + edge.reshape(-1))), shape=(size, size)), directed=False)
+    a, b, c = (pts[faces[:, i]] for i in range(3))
+    return np.bincount(np.unique(label[:n], return_inverse=True)[1].reshape(-1), np.einsum("ij,ij->i", a, np.cross(b, c)) / 6)
 
 
-def check_tris(tris, pieces=1):
+def check_tris(tris, pieces=1, hollows=0):
     """Faults in a triangle soup (n, 3, 3): a list of strings, empty when the mesh is sound. pieces is how many separate
-    surfaces the file should hold (None: any number)."""
+    bodies the file should hold, and hollows how many sealed hollows (None: any number)."""
     if not len(tris):
         return ["no triangles"]
     _, as_written = weld(tris, WRITTEN)
-    _, welded = weld(tris)
-    faults = edge_faults(as_written[whole(as_written)], "as written")
-    gone = int((~whole(as_written)).sum())
-    if gone:
-        faults.append(f"{gone} face(s) with two corners at one point, as written: two cuts that meet exactly?")
+    pts, welded = weld(tris)
     left = welded[whole(welded)]
     if not len(left):
-        return faults + ["nothing is left once corners within 10 um are welded"]
-    faults += edge_faults(left, "as a slicer welds it")
-    n = count_pieces(left)
-    if pieces is not None and n != pieces:
-        faults.append(f"{n} separate pieces, not {pieces}")
-    if np.einsum("ij,ij->", tris[:, 0], np.cross(tris[:, 1], tris[:, 2])) <= 0:
-        faults.append("the mesh holds no volume, or is wholly inside out")
+        return ["nothing is left once corners within 10 um are welded"]
+    faults = edge_faults(as_written[whole(as_written)], "as written") + edge_faults(left, "as a slicer welds it")
+    volumes = surfaces(pts, left)
+    outward, inward = int((volumes > 0).sum()), int((volumes <= 0).sum())
+    if not outward:
+        return faults + ["the mesh holds no volume, or is wholly inside out"]
+    if pieces is not None and outward != pieces:
+        faults.append(f"{outward} separate pieces, not {pieces}")
+    if hollows is not None and inward != hollows:
+        faults.append(f"{inward} surface(s) looking inward, round a sealed hollow or inside out, not {hollows}")
     return faults
 
 
-def edited(folder=Path(__file__).parent):
-    """The shared checks in a folder that are no longer what was released: each copy's first line carries its fingerprint.
-    Copies changed in place drift apart, and nobody notices which one is right."""
+def edited(folder=Path(__file__).parent, names=("mesh_check.py", "walls.py")):
+    """The shared checks in a folder that are not as released: each copy's first line carries its fingerprint. Copies
+    changed in place drift apart, and nobody notices which one is right."""
     out = []
-    for path in sorted(Path(folder).glob("*.py")):
-        first, _, rest = path.read_text().partition("\n")
-        if first.startswith("# Shared check, version ") and first.split()[-1] != hashlib.sha256(rest.encode()).hexdigest()[:16]:
-            out.append(f"{path.name} was changed here: change the original and copy it again")
+    for path in (Path(folder) / n for n in names):
+        first, _, rest = path.read_bytes().partition(b"\n") if path.exists() else (b"", b"", b"")
+        if not first.startswith(b"# Shared check, ") or first.split()[-1].decode() != hashlib.sha256(rest).hexdigest()[:16]:
+            out.append(f"{path.name} is missing or was changed here: change the original and copy it again")
     return out
 
 

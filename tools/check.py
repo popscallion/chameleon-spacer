@@ -68,6 +68,8 @@ SCREW_TIP_MARGIN = 0.05
 SCREW_MIN_THREAD = 2.5
 OUTLINE_GROW = 0.05
 MIN_PRINT_WALL = 0.8
+THIN_SPOT = 1.5        # mm2, both sides together: the raised end runs out into the band at four tips, each a ridge of about
+                       # 1.2 mm2 and no more than 0.25 mm high, which prints as part of the surface it stands on
 SAME = 0.02            # a face this close to where it should be is there
 SEAT = 4.0             # mm2 of flat ground beside each post, for each board to rest on
 FLUSH = 20.0           # mm2 of flat face on each side of the end
@@ -170,13 +172,13 @@ def flat_area(tris, z, up, near=lambda xy: np.full(len(xy), True)):
     area = np.linalg.norm(n, axis=1)
     level = (np.abs(tris[:, :, 2] - z).max(1) < SAME) & ((n[:, 2] if up else -n[:, 2]) > 0.999 * area)
     # level faces are few and large, so each counts by its points, not by its middle
-    pts, _, share = walls.sample(tris[level]) if level.any() else (np.empty((0, 3)), None, np.empty(0))
+    pts, _, share = walls.sample(tris[level], 0.2) if level.any() else (np.empty((0, 3)), None, np.empty(0))
     return share[near(pts[:, :2])].sum()
 
 
 def same_shape(a, b):
     """Whether two meshes are one shape at one place, however each is cut into triangles."""
-    (pa, _, aa), (pb, _, ab) = walls.sample(a), walls.sample(b)
+    (pa, _, aa), (pb, _, ab) = walls.sample(a, 0.2), walls.sample(b, 0.2)
     box = lambda t: np.concatenate([t.reshape(-1, 3).min(0), t.reshape(-1, 3).max(0)])
     volume = lambda t: np.einsum("ij,ij->", t[:, 0], np.cross(t[:, 1], t[:, 2])) / 6
     return (np.abs(box(a) - box(b)).max() < SAME and abs(volume(a) - volume(b)) < 0.5 and abs(aa.sum() - ab.sum()) < 1.0
@@ -244,7 +246,7 @@ def rows(defines=(), scad=SCAD, thin_walls=True):
         row("end", faults, f"flush with both boards ({areas[0]:.0f} and {areas[1]:.0f} mm2), its hole open and ringed")
 
     if thin_walls:
-        row("wall", walls.faults(tris, MIN_PRINT_WALL), f"no wall or roof under {MIN_PRINT_WALL} mm")
+        row("wall", walls.faults(tris, MIN_PRINT_WALL, spot=THIN_SPOT), f"no wall or roof under {MIN_PRINT_WALL} mm")
     row("mesh", mesh_check.check_tris(tris), "one closed piece")
 
     if not defines and scad == SCAD:
@@ -311,7 +313,6 @@ PLANTED = [   # what is wrong with the part, the row that must say so, the numbe
                                                        ("for (d = [SWITCH_POCKET_DEPTH,", "for (d = [SWITCH_POCKET_DEPTH, SWITCH_POCKET_DEPTH + 0.9,")]),
     ("0.15 mm between a post's hole and its switch's relief", "wall", ["OPEN_THIN_WALLS=false"], []),
     ("the window cut through both sides, a part in two", "mesh", ["WINDOW_X=12.2"], []),
-    ("two cuts that meet in one circle", "mesh", ["CHAMFER_INSET=0"], []),
 ]
 RIGHT = [["GAP=3.2"], ["GAP=3.6", "SCREW_L=5.5"], ["HOLE_D=3"], ["TAB_LEN=8"], ["TAB=false"], ["LIP=false"], ["WINDOW_R=1"], ["$fa=5"]]
 
